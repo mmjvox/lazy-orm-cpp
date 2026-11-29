@@ -737,9 +737,13 @@ Parameters are supplied through the property map, in one of two forms:
 
 An explicitly supplied empty-string value (such as `{{"name", ""}}` or
 `lazyOrm["name"] = ""`) is **not** treated as shorthand; it resolves to the
-empty string `""`. Assigning or inserting a key via a key/value method clears
-any prior shorthand status for that key, and `lazyOrm << "key"` marks that key
-as shorthand.
+empty string `""`. Explicit key/value insertion or assignment clears any prior
+shorthand status for that key; key-only insertion marks it as shorthand.
+
+`lazyOrm["key"]` provides mutable access to the property and clears its shorthand
+status immediately, even if the returned reference is only read and no
+assignment follows. An untouched shorthand property's stored empty string then
+becomes its parameter value.
 
 Parameters are ordered by ascending property key (`std::map` order,
 lexicographic for string keys) — **not** by insertion order. Choose labels

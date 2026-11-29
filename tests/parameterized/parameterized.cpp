@@ -838,6 +838,62 @@ TEST_CASE("parameterized raw queries distinguish explicit empty strings and star
     }
 }
 
+TEST_CASE("raw queries clear shorthand status on mutable operator[] access without assignment", "[parameterized][raw][shorthand]")
+{
+    for (const auto dbms : {LazyOrm::LazyOrm::Postgres, LazyOrm::LazyOrm::MariaDB, LazyOrm::LazyOrm::Sqlite3}) {
+        CAPTURE(dbms);
+        const std::string sql = dbms == LazyOrm::LazyOrm::Postgres ? "SELECT $1" : "SELECT ?";
+        LazyOrm::LazyOrm query;
+        query[LazyOrm::RAW_QUERY] = sql;
+        query << "shorthand";
+        REQUIRE(Catch::trim(query.queryString(dbms)) == "SELECT 'shorthand'");
+
+        DbVariant &value = query["shorthand"];
+        requireString(value, "");
+
+        const auto parameterized = query.buildParameterized(dbms);
+        REQUIRE(parameterized.sql == sql);
+        REQUIRE(parameterized.params.size() == 1);
+        requireString(parameterized.params[0], "");
+        REQUIRE(Catch::trim(query.queryString(dbms)) == "SELECT ''");
+    }
+}
+
+TEST_CASE("raw queries use explicit operator[] assignment after shorthand insertion", "[parameterized][raw][shorthand]")
+{
+    for (const auto dbms : {LazyOrm::LazyOrm::Postgres, LazyOrm::LazyOrm::MariaDB, LazyOrm::LazyOrm::Sqlite3}) {
+        CAPTURE(dbms);
+        const std::string sql = dbms == LazyOrm::LazyOrm::Postgres ? "SELECT $1" : "SELECT ?";
+        LazyOrm::LazyOrm query;
+        query[LazyOrm::RAW_QUERY] = sql;
+        query << "shorthand";
+        query["shorthand"] = "explicit";
+
+        const auto parameterized = query.buildParameterized(dbms);
+        REQUIRE(parameterized.sql == sql);
+        REQUIRE(parameterized.params.size() == 1);
+        requireString(parameterized.params[0], "explicit");
+        REQUIRE(Catch::trim(query.queryString(dbms)) == "SELECT 'explicit'");
+    }
+}
+
+TEST_CASE("raw queries preserve explicit key/value empty strings without shorthand", "[parameterized][raw][shorthand]")
+{
+    for (const auto dbms : {LazyOrm::LazyOrm::Postgres, LazyOrm::LazyOrm::MariaDB, LazyOrm::LazyOrm::Sqlite3}) {
+        CAPTURE(dbms);
+        const std::string sql = dbms == LazyOrm::LazyOrm::Postgres ? "SELECT $1" : "SELECT ?";
+        LazyOrm::LazyOrm query;
+        query[LazyOrm::RAW_QUERY] = sql;
+        query.setProperty("label", "");
+
+        const auto parameterized = query.buildParameterized(dbms);
+        REQUIRE(parameterized.sql == sql);
+        REQUIRE(parameterized.params.size() == 1);
+        requireString(parameterized.params[0], "");
+        REQUIRE(Catch::trim(query.queryString(dbms)) == "SELECT ''");
+    }
+}
+
 TEST_CASE("parameterized MariaDB and SQLite raw queries reject numbered and malformed dollar placeholders", "[parameterized][raw]")
 {
     const auto requireMariaRejected = [](const std::string &sql,
