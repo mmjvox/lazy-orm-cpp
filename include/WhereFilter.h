@@ -13,7 +13,7 @@ private:
     virtual std::string leadingString() const;
     bool isWhereFilter() const;
     bool isVariantVaector() const;
-    std::string toString(WhereFilter wf) const;
+    void makeNested();
 
 protected:
     std::vector<std::vector<DbVariant>> mNestedDbVariant;

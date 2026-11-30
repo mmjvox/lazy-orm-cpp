@@ -16,7 +16,7 @@ LazyOrm-CPP provides a fluent, type-safe API for building SQL queries. The libra
 | `PostgreLazy` | PostgreSQL specific implementation |
 | `SqliteLazy` | SQLite specific implementation |
 | `FilteringLazy` | Filtering operations for generic queries |
-| `Transaction` | Transaction support for batching queries |
+| `Transaction` | Abstract base for transaction SQL generators |
 | `DbVariant` | Variant type supporting multiple data types |
 | `FilterVariant` | Variant for filter conditions |
 | `WhereFilter` | WHERE clause builder |
@@ -911,52 +911,140 @@ void setList(std::vector<DbVariant> list);
 
 ## Transaction
 
-Transaction support for batching queries.
+Transaction classes generate SQL text for a sequence of statements. They do not
+execute SQL, manage connections, detect execution failures, or issue `ROLLBACK`.
+They do not by themselves guarantee atomic execution. The caller must execute the
+generated SQL using the same appropriate database connection, detect failures,
+and handle rollback according to the database and driver behavior. The generated
+`COMMIT` text does not indicate that any database transaction has actually committed.
 
-### Template
+### Classes
 
 ```cpp
-template <class DBMStype>
-class Transaction : public AbstractLazy
+#include "TransactionMariadb.h"
+#include "TransactionPostgre.h"
+#include "TransactionSqlite.h"
+#include "LazyTransaction.h"
 ```
 
-### Constructors
+`Transaction` is the common abstract base (declared in `Transaction.h`), not a
+class template. `TransactionMariadb`, `TransactionPostgre`, `TransactionSqlite`,
+and `LazyTransaction` derive from it. Construct a backend-specific class directly,
+or use `LazyTransaction` and provide its `DBMS_TYPE` to the dispatch methods.
+
+### Construction and statement storage
 
 ```cpp
 Transaction();
-Transaction(std::initializer_list<DBMStype> queries);
+Transaction(std::initializer_list<LazyOrm> queries);
+void append(LazyOrm query);
+std::vector<LazyOrm> queries() const;
 ```
 
-**Example:**
+Initializer-list construction and `append()` preserve insertion order. `queries()`
+returns a copy of the stored statement collection. Backend transaction copy
+constructors and assignment operators copy the contained statements.
+The three backend classes each provide a default constructor, an initializer-list
+constructor taking `LazyOrm` statements, a constructor taking `const Transaction&`,
+and `void operator=(const Transaction&)`. Ordinary copies of the backend classes
+and `LazyTransaction` also preserve statements and order. Appending to a copy or
+modifying the vector returned by `queries()` does not modify the source.
+
+### SQL generation
+
+Each backend uses its corresponding `MariadbLazy`, `PostgreLazy`, or `SqliteLazy`
+statement generator and transaction wrappers:
+
+| Backend | Beginning | Ending |
+| --- | --- | --- |
+| MariaDB | `START TRANSACTION;` | `COMMIT;` |
+| PostgreSQL | `BEGIN TRANSACTION;` | `COMMIT TRANSACTION;` |
+| SQLite | `BEGIN TRANSACTION;` | `COMMIT;` |
+
 ```cpp
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction;
-// or
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction({q1, q2, q3});
-```
-
----
-
-### Methods
-
-```cpp
-void append(DBMStype query);
-std::string queryString() const override;
+std::string queryString() const;
 std::string queryStringWithoutBegining() const;
-virtual std::string query_with_trim_consecutive_spaces();
+std::string query_with_trim_consecutive_spaces();
 ```
 
-**Example:**
+`queryString()` adds the backend's beginning and ending statements around the
+contained SQL. An empty transaction therefore generates the beginning and ending
+statements with no body. `queryStringWithoutBegining()` (the existing spelling)
+returns only the contained statements, in order, with no transaction wrapper. It
+does not modify the stored statements. For an empty transaction its output is the
+empty string, while `queryString()` still includes the wrappers and no body. For
+example, an empty SQLite transaction generates `BEGIN TRANSACTION; COMMIT;`.
+
+Transaction generation appends one ASCII space after each contained query's SQL,
+including the last query. `queryString()` also appends a space after the beginning
+statement. It preserves the contained SQL exactly; it does not supply missing
+statement terminators or a newline after a line comment. Supply complete,
+backend-appropriate raw fragments (including the newline that ends a line comment
+before subsequent SQL). Transaction generation does not validate SQL or report
+statement-generation errors; an empty statement result is concatenated as-is.
+Validate constituent queries before execution. Nested transactions and savepoints
+are not managed by this API.
+
+The historical transaction method `query_with_trim_consecutive_spaces()` is kept
+for source compatibility and now returns exactly the same string as
+`queryString()`. It does not collapse spaces: changing whitespace inside literals,
+quoted identifiers, or comments can change SQL meaning. Use `queryString()` when
+possible. This transaction behavior is separate from the regular query builders'
+same-named method.
+
+**Backend-specific example:**
+
 ```cpp
+LazyOrm::MariadbLazy q1, q2, q3;
+q1[LazyOrm::RAW_QUERY] = "SELECT 1;";
+q2[LazyOrm::RAW_QUERY] = "SELECT 2;";
+q3[LazyOrm::RAW_QUERY] = "SELECT 3;";
+LazyOrm::TransactionMariadb transaction({q1, q2, q3});
+std::string sql = transaction.queryString();
+// SQL: START TRANSACTION; ... ; ... ; ... ; COMMIT;
+```
+
+### `LazyTransaction` dispatch
+
+```cpp
+enum DBMS_TYPE { Postgres = 0, MariaDB, Sqlite3 };
+std::string queryString(const DBMS_TYPE &dbms) const;
+std::string queryStringWithoutBegining(const DBMS_TYPE &dbms) const;
+std::string query_with_trim_consecutive_spaces(const DBMS_TYPE &dbms) const;
+```
+
+Pass a supported DBMS value to select the dialect. An unsupported enum value
+returns an empty string. The no-argument virtual generation overrides also return
+an empty string because `LazyTransaction` has no default dialect to select.
+The method with the historical trim name returns exactly `queryString(dbms)`.
+
+```cpp
+LazyOrm::LazyOrm statement;
+statement[LazyOrm::RAW_QUERY] = "SELECT 'hello    world';";
+LazyOrm::LazyTransaction transaction({statement});
+std::string sql = transaction.queryString(LazyOrm::LazyTransaction::Postgres);
+// BEGIN TRANSACTION; SELECT 'hello    world'; COMMIT TRANSACTION;
+```
+
+### Transaction example
+
+```cpp
+#include "TransactionMariadb.h"
+
 LazyOrm::MariadbLazy q1, q2;
 q1[LazyOrm::INSERT] = "users";
-q2[LazyOrm::UPDATE] = "users";
+q1["name"] = "John";
+q2[LazyOrm::INSERT] = "audit_log";
+q2["action"] = "created user";
 
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction;
+LazyOrm::TransactionMariadb transaction;
 transaction.append(q1);
 transaction.append(q2);
 
-std::string sql = transaction.query_with_trim_consecutive_spaces();
-// Output: START TRANSACTION; INSERT ... ; UPDATE ... ; COMMIT;
+std::string sql = transaction.queryString();
+std::string statementsOnly = transaction.queryStringWithoutBegining();
+// sql: START TRANSACTION; INSERT ... ; INSERT ... ; COMMIT;
+// statementsOnly: INSERT ... ; INSERT ... ;
 ```
 
 ---
@@ -1175,7 +1263,7 @@ enum Primary_Key {
 
 ```cpp
 #include "MariadbLazy.h"
-#include "Transaction.h"
+#include "TransactionMariadb.h"
 
 void CRUDExample() {
     // INSERT
@@ -1265,8 +1353,8 @@ void TransactionExample() {
     q3[LazyOrm::INSERT] = "users";
     q3["name"] = "Bob";
 
-    LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction({q1, q2, q3});
-    std::cout << transaction.query_with_trim_consecutive_spaces() << std::endl;
+    LazyOrm::TransactionMariadb transaction({q1, q2, q3});
+    std::cout << transaction.queryString() << std::endl;
 }
 ```
 

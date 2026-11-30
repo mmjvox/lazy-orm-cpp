@@ -1,5 +1,5 @@
 #include "JoinMariadb.h"
-#include <functional>
+#include "SqlComposition.h"
 
 namespace LazyOrm {
 
@@ -7,13 +7,21 @@ JoinMariadb::JoinMariadb() {}
 
 std::string JoinMariadb::propertiesToJoinedString(const LazyOrm &lazyOrm) const
 {
-    const auto &tableName = DbVariant{lazyOrm.tabeName()}.setBackTick() + ".";
+    const auto tableName = SqlComposition::mariaIdentifier(lazyOrm.tabeName()) + ".";
     std::vector<std::string> keys;
     for(const auto &[key, value] : lazyOrm.properties())
     {
-        if(key.toString()!="*")
-        {
+        const auto text = key.toString();
+        if (text.starts_with("[func]") || text.starts_with("[no']") || text.starts_with("[no`]")) {
+            keys.push_back(key.setBackTick());
+        } else if (text.find(" as ") != std::string::npos || text.find(" -> ") != std::string::npos) {
             keys.push_back(tableName + key.setBackTick());
+        } else if (!text.empty()) {
+            const auto identifier = SqlComposition::mariaIdentifier(text);
+            if (identifier.empty()) {
+                return {};
+            }
+            keys.push_back(text.find('.') == std::string::npos ? tableName + identifier : identifier);
         }
     }
     return string_join(", \n",keys);
@@ -21,42 +29,68 @@ std::string JoinMariadb::propertiesToJoinedString(const LazyOrm &lazyOrm) const
 
 std::string JoinMariadb::joinedToString(const Joined &joined) const
 {
+    const auto table = SqlComposition::mariaIdentifier(joined.joinedOne.tabeName());
+    if (table.empty() || DbVariant(joined.joinedOne.tabeName()).trim().empty()) {
+        return {};
+    }
+    if (joined.joinRole != CrossJoin &&
+        (DbVariant(joined.primaryColumn).trim().empty() || DbVariant(joined.joinedColumn).trim().empty())) {
+        return {};
+    }
+    const auto condition = joined.joinRole == CrossJoin ? "" : makeCondition(joined);
+    if (joined.joinRole != CrossJoin && condition.empty()) {
+        return {};
+    }
     switch (joined.joinRole) {
     case LeftJoin:
-        return "LEFT JOIN " + makeCondition(joined);
+        return "LEFT JOIN " + condition;
     case RightJoin:
-        return "RIGHT JOIN " + makeCondition(joined);
+        return "RIGHT JOIN " + condition;
     case InnerJoin:
-        return "INNER JOIN " + makeCondition(joined);
+        return "INNER JOIN " + condition;
     case FullJoin:
-        return "FULL JOIN " + makeCondition(joined);
+        return {}; // MariaDB has no native FULL [OUTER] JOIN.
     case CrossJoin:
-        return "CROSS JOIN " + DbVariant{joined.joinedOne.tabeName()}.setBackTick();
+        return "CROSS JOIN " + table;
     }
 
-    return "JOIN " + makeCondition(joined);;
+    return {};
 }
 
 std::string JoinMariadb::queryString() const
 {
     std::string queryString = minQueryString();
+    if (queryString.empty() || !SqlComposition::limit(mFilter.limitConditions()).valid) {
+        return {};
+    }
 
     queryString.append(mWhereFilter.toString());
-    queryString.append(mFilter.groupString());
-    queryString.append(mHavingFilter.toString());
-    queryString.append(mFilter.orderbyString());
-    queryString.append(mFilter.limitString());
+    SqlComposition::append(queryString, mFilter.groupString());
+    SqlComposition::append(queryString, mHavingFilter.toString());
+    SqlComposition::append(queryString, mFilter.orderbyString());
+    SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
     return queryString;
 }
 
 std::string JoinMariadb::makeCondition(const Joined &j) const
 {
-    return  j.joinedOne.tabeName() +
+    const auto primaryTable = SqlComposition::mariaIdentifier(primaryOne().tabeName());
+    const auto joinedTable = SqlComposition::mariaIdentifier(j.joinedOne.tabeName());
+    if (SqlComposition::mariaIdentifier(j.primaryColumn).empty() ||
+        SqlComposition::mariaIdentifier(j.joinedColumn).empty() ||
+        j.primaryColumn == "*" || j.joinedColumn == "*") {
+        return {};
+    }
+    const auto qualify = [](const std::string &table, const std::string &column) {
+        return column.find('.') == std::string::npos ? table + "." + SqlComposition::mariaIdentifier(column)
+                                                    : SqlComposition::mariaIdentifier(column);
+    };
+    return  joinedTable +
             " ON " +
-            DbVariant{primaryOne().tabeName()}.setBackTick() + "." +  DbVariant{j.primaryColumn}.setBackTick() +
+            qualify(primaryTable, j.primaryColumn) +
             " = " +
-            DbVariant{j.joinedOne.tabeName()}.setBackTick() + "." +  DbVariant{j.joinedColumn}.setBackTick();
+            qualify(joinedTable, j.joinedColumn);
 }
 
 }

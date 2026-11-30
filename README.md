@@ -30,7 +30,7 @@
 - **CRUD Operations**: INSERT, SELECT, UPDATE, DELETE with ease
 - **Advanced Filters**: WHERE, ORDER BY, GROUP BY, LIMIT, HAVING
 - **Bulk Operations**: Efficient bulk insert and update
-- **Transactions**: Built-in transaction support
+- **Transactions**: SQL generation for MariaDB, PostgreSQL, and SQLite transactions
 - **Type-Safe**: Strong typing with DbVariant for multiple data types
 - **Parameterized Queries**: PostgreSQL `$1` and MariaDB/SQLite `?` placeholders with typed parameters
 - **C++20**: Modern C++ features and best practices
@@ -147,7 +147,7 @@ lazyOrm.setProperties({
 ### Transaction
 
 ```cpp
-#include "Transaction.h"
+#include "TransactionMariadb.h"
 
 LazyOrm::MariadbLazy q1, q2;
 q1[LazyOrm::INSERT] = "users";
@@ -156,9 +156,17 @@ q1["name"] = "John";
 q2[LazyOrm::INSERT] = "logs";
 q2["action"] = "user_created";
 
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction({q1, q2});
-// Output: START TRANSACTION; INSERT ... ; INSERT ... ; COMMIT;
+LazyOrm::TransactionMariadb transaction({q1, q2});
+std::string sql = transaction.queryString();
+// SQL: START TRANSACTION; INSERT ... ; INSERT ... ; COMMIT;
 ```
+
+Transaction classes generate SQL; they do not execute it or detect execution failures.
+Execute the generated SQL on the same appropriate database connection. The caller
+must detect failures and issue rollback as needed. An empty transaction generates
+its backend's BEGIN and COMMIT statements. `queryStringWithoutBegining()` returns
+only the contained statements. The legacy `query_with_trim_consecutive_spaces()`
+method is an alias for `queryString()` and preserves SQL whitespace.
 
 ### Complex WHERE
 

@@ -1,10 +1,12 @@
 #include "LazyOrm.h"
 #include "LazyTransaction.h"
+#include "TransactionSqlite.h"
 #include <iostream>
 
 
 #include <catch2/catch_all.hpp>
 #include <cstdint>
+#include "../transaction_checks.h"
 
 std::string transaction1() {
 
@@ -46,4 +48,10 @@ TEST_CASE( "Factorials are computed", "[Lazy_Transaction]" ) {
 
   REQUIRE( Catch::trim(transaction1()) == R"(BEGIN TRANSACTION; UPDATE student SET `age`='6',`hair`='pink',`name`='anya' ; SELECT `age`,`hair`,`name` FROM student; COMMIT;)" );
   REQUIRE( Catch::trim(transaction2()) == R"(BEGIN TRANSACTION; UPDATE student SET `age`='6',`hair`='pink',`name`='anya' ; SELECT `age`,`hair`,`name` FROM student; COMMIT;)" );
+}
+
+TEST_CASE("LazyTransaction uses SQLite SQL and preserves copied statements", "[transaction][regression][sqlite]")
+{
+    TransactionChecks::lazyDispatch<LazyOrm::TransactionSqlite>(
+        LazyOrm::LazyTransaction::Sqlite3, "BEGIN TRANSACTION;", "COMMIT;", "`");
 }

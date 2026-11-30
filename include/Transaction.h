@@ -7,6 +7,7 @@
 
 namespace LazyOrm {
 
+// SQL generation only. The caller owns execution, connection use, and rollback.
 class Transaction
 {
 protected:
@@ -18,6 +19,7 @@ public:
     void append(const LazyOrm query);
     virtual std::string queryString() const = 0 ;
     virtual std::string queryStringWithoutBegining() const = 0;
+    // Compatibility alias for queryString(); preserves all SQL whitespace.
     std::string query_with_trim_consecutive_spaces();
     std::vector<LazyOrm> queries() const;
 };

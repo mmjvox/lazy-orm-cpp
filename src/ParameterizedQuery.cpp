@@ -1,5 +1,7 @@
 #include "AbstractLazy.h"
 #include "RawQueryHelper.h"
+#include "FilterSql.h"
+#include "SqlComposition.h"
 
 #include <algorithm>
 #include <charconv>
@@ -51,6 +53,7 @@ class ParameterizedBuilder
     AbstractLazy::ParameterDialect mDialect;
     ParameterizedQuery &mQuery;
     std::string mConditionAlias;
+    bool mBulkMode;
 
     bool postgreSQL() const { return mDialect == AbstractLazy::ParameterDialect::PostgreSQL; }
     bool mariaDB() const { return mDialect == AbstractLazy::ParameterDialect::MariaDB; }
@@ -87,6 +90,22 @@ class ParameterizedBuilder
                (value.typeName() == "string" && value.toLowerString() == "null");
     }
 
+    std::string operand(const DbVariant &value)
+    {
+        // Ordinary DbVariant SQL values retain the legacy NULL/boolean string
+        // sentinels. Bulk UPDATE deliberately has its separate typed contract.
+        if (!mBulkMode && nullOperand(value)) {
+            return bind(DbVariant{});
+        }
+        if (!mBulkMode && value.typeName() == "string") {
+            const auto lower = value.toLowerString();
+            if (lower == "true" || lower == "false") {
+                return bind(DbVariant(lower == "true"));
+            }
+        }
+        return bind(value);
+    }
+
     std::string condition(const std::vector<DbVariant> &items)
     {
         if (items.size() == 1) {
@@ -95,7 +114,7 @@ class ParameterizedBuilder
 
         if (items.size() == 2) {
             const bool isNull = nullOperand(items[1]);
-            return identifier(items[0]) + (isNull ? " IS NULL" : " = " + bind(items[1]));
+            return identifier(items[0]) + (isNull ? " IS NULL" : " = " + operand(items[1]));
         }
 
         if (items.size() == 3) {
@@ -106,16 +125,16 @@ class ParameterizedBuilder
             if ((operation == "in" || operation == "not in") && items[2].isList()) {
                 std::vector<std::string> placeholders;
                 for (const auto &value : items[2].toList()) {
-                    placeholders.push_back(bind(value));
+                    placeholders.push_back(operand(value));
                 }
                 return identifier(items[0]) + " " + items[1].toString() + " (" + join(placeholders, ",") + ")";
             }
-            return identifier(items[0]) + " " + items[1].toString() + " " + bind(items[2]);
+            return identifier(items[0]) + " " + items[1].toString() + " " + operand(items[2]);
         }
 
         if (items.size() == 5 && items[1].toLowerString() == "between") {
-            const std::string lower = bind(items[2]);
-            const std::string upper = bind(items[4]);
+            const std::string lower = operand(items[2]);
+            const std::string upper = operand(items[4]);
             return identifier(items[0]) + " " + items[1].toString() + " " + lower +
                    " " + items[3].toString() + " " + upper;
         }
@@ -153,6 +172,12 @@ class ParameterizedBuilder
 
     std::string filter(const WhereFilter &where, const std::string &leading)
     {
+        if (!mBulkMode) {
+            const auto body = FilterSql::render(where, [this](const auto &items) {
+                return condition(items);
+            });
+            return body.empty() ? "" : leading + body + " ";
+        }
         if (where.empty()) {
             return {};
         }
@@ -179,52 +204,38 @@ class ParameterizedBuilder
 
     std::string limit(const FilterVariant &conditions)
     {
-        std::vector<DbVariant> values;
-        bool commaSyntax = false;
-        std::visit([&](const auto &value) {
-            using T = std::decay_t<decltype(value)>;
-            if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-                values = value;
-                commaSyntax = values.size() == 3 && values[1].toString() == ",";
-                if (commaSyntax) {
-                    values = {values[0], values[2]};
-                }
-            } else if constexpr (std::is_same_v<T, DbVariant>) {
-                const std::string text = value.toString();
-                const auto comma = text.find(',');
-                if (comma != std::string::npos) {
-                    values = {trim(text.substr(0, comma)), trim(text.substr(comma + 1))};
-                    commaSyntax = true;
-                } else if (!text.empty()) {
-                    values = {value};
-                }
-            }
-        }, conditions);
-
-        if (values.empty()) {
+        const auto parsed = SqlComposition::limit(conditions);
+        auto values = parsed.values;
+        if (!parsed.valid || values.empty()) {
             return {};
         }
 
-        if (commaSyntax && mariaDB() && values.size() == 2) {
+        if (parsed.comma && (mariaDB() || (!postgreSQL() && parsed.scalar)) && values.size() == 2) {
             std::swap(values[0], values[1]);
         }
 
-        std::string result = " LIMIT " + bind(limitValue(values[0]));
+        const auto renderValue = [this](const DbVariant &value) {
+            const auto numeric = limitValue(value);
+            // LIMIT strings have always accepted raw SQL expressions. Bind
+            // numeric values, but do not turn e.g. "1 + 2" into a string value.
+            return numeric.typeName() == "string" ? value.toString() : bind(numeric);
+        };
+        std::string result = " LIMIT " + renderValue(values[0]);
         if (values.size() >= 2) {
-            result.append(" OFFSET " + bind(limitValue(values[1])));
+            result.append(" OFFSET " + renderValue(values[1]));
         }
         return result.append(" ");
     }
 
 public:
-    ParameterizedBuilder(AbstractLazy::ParameterDialect dialect, ParameterizedQuery &query)
-        : mDialect(dialect), mQuery(query)
+    ParameterizedBuilder(AbstractLazy::ParameterDialect dialect, ParameterizedQuery &query, bool bulkMode)
+        : mDialect(dialect), mQuery(query), mBulkMode(bulkMode)
     {
     }
 
     std::string value(const DbVariant &input)
     {
-        return bind(input);
+        return operand(input);
     }
 
     std::string where(const WhereFilter &filterValue, const std::string &leading = " WHERE ")
@@ -262,7 +273,7 @@ public:
             if (columns != nullptr) {
                 columns->push_back(quote(key));
             }
-            placeholders.push_back(bind(value));
+            placeholders.push_back(operand(value));
         }
         return "(" + join(placeholders, ",") + ")";
     }
@@ -274,7 +285,7 @@ public:
             if (onlyMarked && !key.isUpdate()) {
                 continue;
             }
-            assignments.push_back(quote(key) + "=" + bind(value));
+            assignments.push_back(quote(key) + "=" + operand(value));
         }
         return join(assignments, ",");
     }
@@ -302,16 +313,19 @@ public:
 
 ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) const
 {
+    if (!queryCompositionValid(dialect)) {
+        return {};
+    }
     ParameterizedQuery result;
-    ParameterizedBuilder builder(dialect, result);
+    ParameterizedBuilder builder(dialect, result, mQueryType == BULK_UPDATE);
     const bool postgreSQL = dialect == ParameterDialect::PostgreSQL;
     const bool mariaDB = dialect == ParameterDialect::MariaDB;
     const bool sqlite = dialect == ParameterDialect::SQLite;
     const auto appendFilters = [&]() {
-        result.sql.append(getFilter().groupByString());
-        result.sql.append(builder.having(mHavingFilter));
-        result.sql.append(getFilter().orderByString());
-        result.sql.append(builder.pagination(getFilter().limitConditions()));
+        SqlComposition::append(result.sql, getFilter().groupByString());
+        SqlComposition::append(result.sql, builder.having(mHavingFilter));
+        SqlComposition::append(result.sql, getFilter().orderByString());
+        SqlComposition::append(result.sql, builder.pagination(getFilter().limitConditions()));
     };
 
     switch (mQueryType) {
@@ -450,7 +464,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
                        " FROM " + quotedStaging + " u WHERE t." + quotedPrimaryKey +
                        " = u." + quotedPrimaryKey);
             sql.append(builder.whereAliased(mWhereFilter, "t", " AND "));
-            sql.append(" ;");
+            SqlComposition::append(sql, " ;");
         } else if (mariaDB) {
             std::vector<std::string> assignments;
             for (const auto &column : updateColumns) {
@@ -461,7 +475,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
                        " u ON t." + quotedPrimaryKey + " = u." + quotedPrimaryKey +
                        " SET " + join(assignments, ","));
             sql.append(builder.whereAliased(mWhereFilter, "t"));
-            sql.append(" ;");
+            SqlComposition::append(sql, " ;");
         } else {
             // SQLite has no UPDATE ... JOIN and UPDATE ... FROM needs 3.33+;
             // correlated subqueries work on every SQLite 3.x version. The
@@ -478,7 +492,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
             sql.append(" WHERE EXISTS (SELECT 1 FROM " + quotedStaging + " u WHERE u." +
                        quotedPrimaryKey + " = " + targetRef + "." + quotedPrimaryKey + ")");
             sql.append(mWhereFilter.empty() ? " " : builder.where(mWhereFilter, " AND "));
-            sql.append(" ;");
+            SqlComposition::append(sql, " ;");
         }
 
         sql.append(" " + dropSql);
@@ -508,15 +522,17 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
     }
     case UPDATE:
         result.sql = "UPDATE " + mTabeName + " SET " + builder.updates(mProperties, false) + " ";
-        result.sql.append(builder.where(mWhereFilter));
-        appendFilters();
+        SqlComposition::append(result.sql, builder.where(mWhereFilter));
+        SqlComposition::append(result.sql, getFilter().orderByString());
+        SqlComposition::append(result.sql, builder.pagination(getFilter().limitConditions()));
         result.sql.append(";");
         return result;
     case DELETE:
         result.sql = "DELETE FROM " + mTabeName + " ";
-        result.sql.append(builder.where(mWhereFilter));
-        appendFilters();
-        result.sql.append(" ;");
+        SqlComposition::append(result.sql, builder.where(mWhereFilter));
+        SqlComposition::append(result.sql, getFilter().orderByString());
+        SqlComposition::append(result.sql, builder.pagination(getFilter().limitConditions()));
+        SqlComposition::append(result.sql, " ;");
         return result;
     case CONTAINS:
         result.sql = "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM " + mTabeName;

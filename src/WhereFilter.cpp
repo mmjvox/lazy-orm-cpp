@@ -1,4 +1,5 @@
 #include "WhereFilter.h"
+#include "FilterSql.h"
 
 namespace LazyOrm {
 
@@ -12,7 +13,6 @@ WhereFilter::WhereFilter(std::string str)
         return;
     }
     mNestedDbVariant.push_back({str});
-    mNestedWhereFilters.push_back(*this);
 }
 
 WhereFilter::WhereFilter(std::initializer_list<WhereFilter> wfs) : mNestedWhereFilters(wfs.begin(), wfs.end()) {}
@@ -26,7 +26,6 @@ LazyOrm::WhereFilter::WhereFilter(DbVariant variant){
         return;
     }
     mNestedDbVariant.push_back({variant});
-    mNestedWhereFilters.push_back(*this);
 }
 
 LazyOrm::WhereFilter::WhereFilter(std::initializer_list<std::variant<std::vector<DbVariant>,DbVariant>> variants)
@@ -51,15 +50,26 @@ bool WhereFilter::operator==(const WhereFilter &other) const {
 
 void WhereFilter::operator=(const WhereFilter &wf)
 {
-    if(wf.empty()){
+    if(this == &wf || wf.empty()){
         return;
     }
+    makeNested();
     mNestedWhereFilters.push_back(wf);
 }
 
 bool WhereFilter::empty() const
 {
-    return (mNestedWhereFilters.empty() && mNestedDbVariant.empty());
+    for (const auto &child : mNestedWhereFilters) {
+        if (!child.empty()) {
+            return false;
+        }
+    }
+    for (const auto &items : mNestedDbVariant) {
+        if (!items.empty() && (items.size() > 1 || !items[0].trim().empty())) {
+            return false;
+        }
+    }
+    return true;
 }
 
 const std::vector<WhereFilter>& WhereFilter::nestedWhereFilters() const
@@ -88,26 +98,10 @@ bool WhereFilter::isVariantVaector() const{
 
 std::string WhereFilter::toString() const
 {
-    std::string retStr;
-
-    if(empty()){
-        return retStr;
-    }
-
-    retStr = leadingString();
-
-    if(isWhereFilter()){
-        for (const auto& whereFilter : mNestedWhereFilters) {
-            retStr.append(toString(whereFilter));
-        }
-    }
-    else if(isVariantVaector()){
-        for (const auto& nestedVectorVariant : mNestedDbVariant) {
-            retStr.append(string_join(" ", nestedVectorVariant));
-        }
-    }
-
-    return retStr.append(" ");
+    const auto body = FilterSql::render(*this, [this](const auto &items) {
+        return string_join(" ", items);
+    });
+    return body.empty() ? "" : leadingString() + body + " ";
 }
 
 void WhereFilter::append(std::initializer_list<std::variant<std::vector<DbVariant>, DbVariant> > variants)
@@ -118,6 +112,10 @@ void WhereFilter::append(std::initializer_list<std::variant<std::vector<DbVarian
         std::visit([this, &tempVector](auto&& arg) {
             using T = std::decay_t<decltype(arg)>;
             if constexpr (std::is_same_v<T, std::vector<LazyOrm::DbVariant>>) {
+                if (!tempVector.empty()) {
+                    this->append(tempVector);
+                    tempVector.clear();
+                }
                 this->append(arg);
                 // mNestedDbVariant.push_back(arg);
             }
@@ -134,15 +132,14 @@ void WhereFilter::append(std::initializer_list<std::variant<std::vector<DbVarian
 
 void WhereFilter::append(std::vector<DbVariant> variants)
 {
-    if(!variants.empty())
-    {
+    if (!variants.empty()) {
         if(variants.size()==1)
         {
             const auto & var = variants.at(0).toUpperString();
             if(var=="AND" || var=="OR"  || var=="NOT" || var=="AND NOT" || var=="OR NOT")
             {
-                mNestedDbVariant.push_back({{var}});
-                mNestedWhereFilters.push_back(*this);
+                makeNested();
+                mNestedWhereFilters.emplace_back(std::vector<DbVariant>{var});
                 return;
             }
         }
@@ -150,14 +147,21 @@ void WhereFilter::append(std::vector<DbVariant> variants)
         {
             const auto & var1 = variants.at(0).toUpperString();
             const auto & var2 = variants.at(1).toUpperString();
-            if(var1=="AND" || var1=="OR"  || var1=="NOT" || var2=="NOT")
+            if((var1=="AND" || var1=="OR") && var2=="NOT")
             {
-                mNestedDbVariant.push_back({{var1+" "+var2}});
-                mNestedWhereFilters.push_back(*this);
+                makeNested();
+                mNestedWhereFilters.emplace_back(std::vector<DbVariant>{var1+" "+var2});
                 return;
             }
         }
-        mNestedDbVariant.push_back(variants);
+        if (!mNestedWhereFilters.empty()) {
+            mNestedWhereFilters.emplace_back(variants);
+        } else if (!mNestedDbVariant.empty()) {
+            makeNested();
+            mNestedWhereFilters.emplace_back(variants);
+        } else {
+            mNestedDbVariant.push_back(variants);
+        }
     }
     // mNestedDbVariant.push_back(variants);
 }
@@ -167,48 +171,22 @@ void WhereFilter::append(std::vector<WhereFilter> wfs)
     if(wfs.empty()){
         return;
     }
+    makeNested();
     mNestedWhereFilters.push_back(wfs);
 }
 
 void WhereFilter::setWhereFilterVector(std::vector<WhereFilter> wfs)
 {
-    if(wfs.empty()){
-        return;
-    }
-    mNestedWhereFilters = wfs;
+    mNestedDbVariant.clear();
+    mNestedWhereFilters.swap(wfs);
 }
 
-std::string WhereFilter::toString(WhereFilter wf) const
+void WhereFilter::makeNested()
 {
-    std::string retStr;
-    bool and_or=false;
-    for (const auto& whereFilter : wf.mNestedWhereFilters) {
-        if(whereFilter.isWhereFilter())
-        {
-            retStr.append( toString(whereFilter) );
-        }
-        else if(whereFilter.isVariantVaector())
-        {
-            for (const auto& nestedVectorVariant : whereFilter.mNestedDbVariant) {
-
-                if(nestedVectorVariant.size()==1)
-                {
-                    and_or=true;
-                    retStr.append(" " + nestedVectorVariant.at(0).toString() + " ");
-                    return retStr;
-                }
-
-                retStr.append("(");
-                retStr.append(string_join(" ", nestedVectorVariant));
-                retStr.append(")");
-            }
-        }
+    for (const auto &items : mNestedDbVariant) {
+        mNestedWhereFilters.emplace_back(items);
     }
-
-    if(wf.mNestedWhereFilters.size()>1){
-        return "("+retStr+")";
-    }
-    return retStr;
+    mNestedDbVariant.clear();
 }
 
 std::string WhereFilter::string_join(const std::string &delimiter, const std::vector<DbVariant> &container) const
@@ -218,16 +196,17 @@ std::string WhereFilter::string_join(const std::string &delimiter, const std::ve
     }
 
     if(container.size()==2){
-        const std::string &equalityOperator = container[1].toLowerString()=="null"? "IS" : "=";
-        return container[0].setBackTick() + " " + equalityOperator + " " +container[1].setQuote();
+        const bool isNull = container[1].typeName().empty() || container[1].toLowerString()=="null";
+        return container[0].setBackTick() + (isNull ? " IS NULL" : " = " + container[1].setQuote());
     }
 
     if(container.size()==3){
-        return container[0].setBackTick() + " " + container[1].toString() + " " +container[2].setQuote();
+        const auto value = FilterSql::value(container[2]);
+        return container[0].setBackTick() + " " + container[1].toString() + " " + value;
     }
 
     if(container.size()==5 && container[1].toLowerString()=="between"){
-        return container[0].setBackTick() + " " + container[1].toString() + " " + container[2].setQuote() + " " + container[3].toString() + " " + container[4].setQuote();
+        return container[0].setBackTick() + " " + container[1].toString() + " " + FilterSql::value(container[2]) + " " + container[3].toString() + " " + FilterSql::value(container[4]);
     }
 
     size_t size = container.size();

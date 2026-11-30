@@ -22,6 +22,7 @@ public:
 
     std::string queryString(const DBMS_TYPE &dbms) const;
     std::string queryStringWithoutBegining(const DBMS_TYPE &dbms) const;
+    // Compatibility alias for queryString(dbms); preserves all SQL whitespace.
     std::string query_with_trim_consecutive_spaces(const DBMS_TYPE &dbms) const;
 
     // Transaction interface

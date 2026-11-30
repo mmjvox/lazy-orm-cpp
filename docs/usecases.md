@@ -534,12 +534,12 @@ statement):
 5. `DROP` the staging table again for cleanup in the temporary namespace.
 
 **Transaction and atomicity expectations**: the library generates SQL text
-only; it does not wrap the sequence in `BEGIN`/`COMMIT`, so a caller-managed
-transaction (for example `LazyOrm::Transaction`) is not interfered with. All
-statements must run on the same connection, because temporary tables are
-per-connection. Without an enclosing transaction the sequence is not
-atomic: if an intermediate statement fails, the temporary staging table
-remains in the current session/connection (and earlier target updates remain
+only; it does not wrap the sequence in `BEGIN`/`COMMIT`. To add wrappers, use
+`TransactionMariadb`, `TransactionPostgre`, or `TransactionSqlite`; the caller must
+still execute the generated SQL. All statements must run on the same connection,
+because temporary tables are per-connection. Without an enclosing transaction the
+sequence is not atomic: if an intermediate statement fails, the temporary staging
+table remains in the current session/connection (and earlier target updates remain
 committed if not in a transaction). The next Bulk UPDATE on the same
 connection for the same target table recovers cleanly because step 1
 (`DROP ... IF EXISTS` in the temporary namespace) removes any leftover
@@ -619,10 +619,31 @@ to each statement in order.
 
 ## Transactions
 
+`TransactionMariadb`, `TransactionPostgre`, and `TransactionSqlite` generate a
+single SQL string containing the backend's transaction beginning, the appended
+statements in insertion order, and its commit statement. The library does not
+execute this string, detect statement failures, or automatically issue rollback.
+The caller must execute the generated SQL on the same appropriate database
+connection, detect failures, and handle rollback according to the database and
+driver behavior. A generated `COMMIT` is SQL text only; it does not mean a
+transaction has actually committed. An empty transaction generates its BEGIN and
+COMMIT statements with no body.
+
+`queryString()` returns the transaction wrappers and statements.
+`queryStringWithoutBegining()` returns the contained statements in order without
+BEGIN or COMMIT and does not mutate the transaction. The transaction method
+`query_with_trim_consecutive_spaces()` remains for compatibility and returns the
+same SQL as `queryString()`; it preserves repeated spaces in literals, quoted
+identifiers, and comments. Raw SQL statements should include their intended
+terminators; a line comment that precedes later SQL must end with a newline.
+The generator does not validate fragments or detect constituent query-generation
+errors. Use the [API reference](api.md#transaction) for the precise concatenation
+and `LazyTransaction` dispatch contract.
+
 ### Basic Transaction
 
 ```cpp
-#include "Transaction.h"
+#include "TransactionMariadb.h"
 
 LazyOrm::MariadbLazy insert;
 insert[LazyOrm::INSERT] = "users";
@@ -633,16 +654,16 @@ LazyOrm::MariadbLazy update;
 update[LazyOrm::UPDATE] = "logs";
 update["action"] = "user_created";
 
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction({insert, update});
+LazyOrm::TransactionMariadb transaction({insert, update});
 
-std::cout << transaction.query_with_trim_consecutive_spaces() << std::endl;
+std::cout << transaction.queryString() << std::endl;
 // Output: START TRANSACTION; INSERT ... ; UPDATE ... ; COMMIT;
 ```
 
 ### Transaction with Append
 
 ```cpp
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction;
+LazyOrm::TransactionMariadb transaction;
 
 LazyOrm::MariadbLazy q1, q2, q3;
 q1[LazyOrm::INSERT] = "users";
@@ -658,7 +679,7 @@ transaction.append(q1);
 transaction.append(q2);
 transaction.append(q3);
 
-std::cout << transaction.query_with_trim_consecutive_spaces() << std::endl;
+std::cout << transaction.queryString() << std::endl;
 ```
 
 ## Complex WHERE Clauses
@@ -1033,6 +1054,6 @@ logAction["action"] = "update";
 logAction["old_name"] = "Old Name";
 logAction["new_name"] = "New Name";
 
-LazyOrm::Transaction<LazyOrm::MariadbLazy> transaction({updateUser, logAction});
-std::cout << transaction.query_with_trim_consecutive_spaces() << std::endl;
+LazyOrm::TransactionMariadb transaction({updateUser, logAction});
+std::cout << transaction.queryString() << std::endl;
 ```

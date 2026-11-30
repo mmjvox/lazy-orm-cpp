@@ -43,15 +43,7 @@ std::string LazyTransaction::queryStringWithoutBegining(const DBMS_TYPE &dbms) c
 
 std::string LazyTransaction::query_with_trim_consecutive_spaces(const DBMS_TYPE &dbms) const
 {
-    switch (dbms) {
-    case MariaDB:
-        return static_cast<TransactionMariadb>(*this).query_with_trim_consecutive_spaces();
-    case Postgres:
-        return static_cast<TransactionPostgre>(*this).query_with_trim_consecutive_spaces();
-    case Sqlite3:
-        return static_cast<TransactionSqlite>(*this).query_with_trim_consecutive_spaces();
-    }
-    return {};
+    return queryString(dbms);
 }
 
 std::string LazyTransaction::queryString() const

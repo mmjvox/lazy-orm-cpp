@@ -1,4 +1,5 @@
 #include "WhereFilterPostgre.h"
+#include "FilterSql.h"
 #include <iostream>
 
 namespace LazyOrm {
@@ -9,7 +10,8 @@ WhereFilterPostgre::WhereFilterPostgre() {
 WhereFilterPostgre::WhereFilterPostgre(const WhereFilter &wf)
 {
     WhereFilter::mNestedDbVariant = wf.nestedDbVariant();
-    WhereFilter::mNestedWhereFilters = wf.nestedWhereFilters();
+    std::vector<WhereFilter> filters(wf.nestedWhereFilters());
+    WhereFilter::mNestedWhereFilters.swap(filters);
 }
 
 
@@ -20,16 +22,17 @@ std::string WhereFilterPostgre::string_join(const std::string &delimiter, const 
     }
 
     if(container.size()==2){
-        const std::string &equalityOperator = container[1].toLowerString()=="null"? "IS" : "=";
-        return container[0].setDoubleQuote() + " " + equalityOperator + " " +container[1].setQuote();
+        const bool isNull = container[1].typeName().empty() || container[1].toLowerString()=="null";
+        return container[0].setDoubleQuote() + (isNull ? " IS NULL" : " = " + container[1].setQuote());
     }
 
     if(container.size()==3){
-        return container[0].setDoubleQuote() + " " + container[1].toString() + " " +container[2].setQuote();
+        const auto value = FilterSql::value(container[2]);
+        return container[0].setDoubleQuote() + " " + container[1].toString() + " " + value;
     }
 
     if(container.size()==5 && container[1].toLowerString()=="between"){
-        return container[0].setDoubleQuote() + " " + container[1].toString() + " " + container[2].setQuote() + " " + container[3].toString() + " " + container[4].setQuote();
+        return container[0].setDoubleQuote() + " " + container[1].toString() + " " + FilterSql::value(container[2]) + " " + container[3].toString() + " " + FilterSql::value(container[4]);
     }
 
     size_t size = container.size();

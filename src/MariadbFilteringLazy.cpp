@@ -1,4 +1,5 @@
 #include "MariadbFilteringLazy.h"
+#include "SqlComposition.h"
 
 namespace LazyOrm {
 MariadbFilteringLazy::MariadbFilteringLazy()
@@ -8,63 +9,18 @@ MariadbFilteringLazy::MariadbFilteringLazy()
 
 void MariadbFilteringLazy::setLimitConditions(const std::initializer_list<FilterVariant> &filtersList)
 {
-    std::vector<DbVariant> filters;
-    for(const auto& filter : filtersList)
-    {
-        DbVariant dt = std::visit([=](auto&& arg) -> DbVariant {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, DbVariant>) {
-                    return arg;
-                }
-                else {return {};}
-            }, filter);
-
-        filters.push_back(dt);
-    }
-    if(filters.size()==2)
-    {
-        mLimitConditions=filters;
-    }
-    else if(filters.size()==1)
-    {
-        mLimitConditions=filters[0];
-    }
+    const auto filters = SqlComposition::flatten(filtersList);
+    mLimitConditions = filters.size() == 1 ? FilterVariant(filters.front()) : FilterVariant(filters);
 }
 
 void MariadbFilteringLazy::setOrderConditions(const std::initializer_list<FilterVariant> &filtersList)
 {
-    std::vector<DbVariant> filters;
-    for(const auto& filter : filtersList)
-    {
-        DbVariant dt = std::visit([=](auto&& arg) -> DbVariant {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, DbVariant>) {
-                    return arg;
-                }
-                else {return {};}
-            }, filter);
-
-        filters.push_back(dt);
-    }
-    mOrderConditions=filters;
+    mOrderConditions = SqlComposition::flatten(filtersList);
 }
 
 void MariadbFilteringLazy::setGroupConditions(const std::initializer_list<FilterVariant> &filtersList)
 {
-    std::vector<DbVariant> filters;
-    for(const auto& filter : filtersList)
-    {
-        DbVariant dt = std::visit([=](auto&& arg) -> DbVariant {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, DbVariant>) {
-                    return arg;
-                }
-                else {return {};}
-            }, filter);
-
-        filters.push_back(dt);
-    }
-    mGroupConditions=filters;
+    mGroupConditions = SqlComposition::flatten(filtersList);
 }
 
 std::string MariadbFilteringLazy::orderbyString() const
@@ -93,6 +49,9 @@ std::string MariadbFilteringLazy::orderbyString() const
 
 std::string MariadbFilteringLazy::limitString() const
 {
+    if (!SqlComposition::limit(mLimitConditions).valid) {
+        return {};
+    }
     if(mLimitConditions.empty())
     {
         return {};

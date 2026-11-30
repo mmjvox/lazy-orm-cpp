@@ -14,14 +14,15 @@ bool LazyOrm::FilterVariant::empty() const
         using T = std::decay_t<decltype(arg)>;
 
         if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-            if(!arg.empty())
-            {
-                return false;
+            for (const auto &value : arg) {
+                if (!value.trim().empty()) {
+                    return false;
+                }
             }
         }
 
         if constexpr (std::is_same_v<T, DbVariant>) {
-            if(!arg.toString().empty())
+            if(!arg.trim().empty())
             {
                 return false;
             }
@@ -58,6 +59,9 @@ std::vector<LazyOrm::DbVariant> LazyOrm::FilterVariant::toDbVariants() const
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::vector<LazyOrm::DbVariant>>) {
             return arg;
+        }
+        else if constexpr (std::is_same_v<T, LazyOrm::DbVariant>) {
+            return arg.trim().empty() ? std::vector<DbVariant>{} : std::vector<DbVariant>{arg};
         }
         return {};
     }, *this);

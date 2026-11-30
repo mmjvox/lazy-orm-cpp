@@ -1,7 +1,5 @@
 #include "Transaction.h"
 
-#include <algorithm>
-
 namespace LazyOrm {
 
 Transaction::Transaction(){}
@@ -21,12 +19,8 @@ void Transaction::append(const LazyOrm query)
 
 std::string Transaction::query_with_trim_consecutive_spaces()
 {
-    std::string str = queryString();
-    auto new_end = std::unique(str.begin(), str.end(), [](char a, char b) {
-        return a == ' ' && b == ' ';
-    });
-    str.erase(new_end, str.end());
-    return str;
+    // Retain the legacy entry point without rewriting SQL literals or comments.
+    return queryString();
 }
 
 std::vector<LazyOrm> Transaction::queries() const

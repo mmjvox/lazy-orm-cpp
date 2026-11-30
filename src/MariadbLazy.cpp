@@ -1,4 +1,6 @@
 #include "MariadbLazy.h"
+#include "SqlComposition.h"
+#include "FilterSql.h"
 
 namespace LazyOrm
 {
@@ -31,11 +33,7 @@ MariadbLazy::MariadbLazy(const std::string &table, const Query &queryType)
 
 ParameterizedQuery MariadbLazy::buildParameterized() const
 {
-    auto result = parameterizedQuery(ParameterDialect::MariaDB);
-    if (queryType() != RAW_QUERY) {
-        trim_consecutive_spaces(result.sql);
-    }
-    return result;
+    return parameterizedQuery(ParameterDialect::MariaDB);
 }
 
 AbstractLazy::ParameterDialect MariadbLazy::rawQueryDialect() const
@@ -55,7 +53,7 @@ std::string MariadbLazy::insert_query() const
   for(const auto &[key, value] : mProperties)
   {
     keys.push_back(key.setBackTick());
-    values.push_back(value.setQuote());
+    values.push_back(FilterSql::value(value));
   }
 
   std::string queryString;
@@ -94,11 +92,11 @@ std::string MariadbLazy::select_query() const
     queryString.append(string_join(",",keys));
     queryString.append(" FROM ");
     queryString.append(mTabeName);
-    queryString.append(mWhereFilter.toString());
-    queryString.append(mFilter.groupString());
-    queryString.append(mHavingFilter.toString());
-    queryString.append(mFilter.orderbyString());
-    queryString.append(mFilter.limitString());
+    SqlComposition::append(queryString, mWhereFilter.toString());
+    SqlComposition::append(queryString, mFilter.groupString());
+    SqlComposition::append(queryString, mHavingFilter.toString());
+    SqlComposition::append(queryString, mFilter.orderbyString());
+    SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
     return queryString;
 }
@@ -108,7 +106,7 @@ std::string MariadbLazy::update_query() const
     std::vector<std::string> updates;
     for(const auto &[key, value] : mProperties)
     {
-      updates.push_back(key.setBackTick()+"="+value.setQuote());
+      updates.push_back(key.setBackTick()+"="+FilterSql::value(value));
     }
 
     std::string queryString;
@@ -117,11 +115,9 @@ std::string MariadbLazy::update_query() const
     queryString.append(" SET ");
     queryString.append(string_join(",",updates));
     queryString.append(" ");
-    queryString.append(mWhereFilter.toString());
-    queryString.append(mFilter.groupString());
-    queryString.append(mHavingFilter.toString());
-    queryString.append(mFilter.orderbyString());
-    queryString.append(mFilter.limitString());
+    SqlComposition::append(queryString, mWhereFilter.toString());
+    SqlComposition::append(queryString, mFilter.orderbyString());
+    SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
     return queryString;
 }
@@ -132,12 +128,10 @@ std::string MariadbLazy::delete_query() const
     queryString = "DELETE FROM ";
     queryString.append(mTabeName);
     queryString.append(" ");
-    queryString.append(mWhereFilter.toString());
-    queryString.append(mFilter.groupString());
-    queryString.append(mHavingFilter.toString());
-    queryString.append(mFilter.orderbyString());
-    queryString.append(mFilter.limitString());
-    queryString.append(" ;");
+    SqlComposition::append(queryString, mWhereFilter.toString());
+    SqlComposition::append(queryString, mFilter.orderbyString());
+    SqlComposition::append(queryString, mFilter.limitString());
+    SqlComposition::append(queryString, " ;");
     return queryString;
 }
 
@@ -169,7 +163,7 @@ std::string MariadbLazy::bulk_insert_query() const
     std::vector<std::string> rowValues;
     for(const auto &[key, value] : mapItem)
     {
-        rowValues.push_back(value.setQuote());
+        rowValues.push_back(FilterSql::value(value));
     }
     values.push_back("("+string_join(",",rowValues)+")");
   }
@@ -195,7 +189,7 @@ std::string MariadbLazy::insert_update_query() const
       continue;
     }
     keys.push_back(key.setBackTick());
-    values.push_back(value.setQuote());
+    values.push_back(FilterSql::value(value));
   }
 
   std::vector<std::string> updates;
@@ -203,7 +197,7 @@ std::string MariadbLazy::insert_update_query() const
   {
     if(key.isUpdate())
     {
-      updates.push_back(key.setBackTick()+"="+value.setQuote());
+      updates.push_back(key.setBackTick()+"="+FilterSql::value(value));
     }
   }
 
@@ -229,7 +223,7 @@ std::string MariadbLazy::insert_ignore_query() const
   for(const auto &[key, value] : mProperties)
   {
     keys.push_back(key.setBackTick());
-    values.push_back(value.setQuote());
+    values.push_back(FilterSql::value(value));
   }
 
   std::string queryString;

@@ -1,5 +1,6 @@
 #include "JoinAbstract.h"
-#include <algorithm>
+#include "SqlComposition.h"
+#include <set>
 
 namespace LazyOrm {
 
@@ -22,22 +23,48 @@ std::vector<Joined> &JoinAbstract::operator[](const enum Joins &joinType)
 
 std::string JoinAbstract::minQueryString() const
 {
-    std::string queryString = "SELECT \n";
-
-    queryString.append(propertiesToJoinedString(mPrimaryOne));
-
-    for(const auto &joinedItem : mJoinedOnes){
-        queryString.append(", \n");
-        queryString.append(propertiesToJoinedString(joinedItem.joinedOne));
+    const auto table = SqlComposition::mariaIdentifier(mPrimaryOne.tabeName());
+    if (table.empty() || DbVariant(mPrimaryOne.tabeName()).trim().empty()) {
+        return {};
     }
+    std::string queryString = "SELECT \n";
+    std::vector<std::string> projections;
+    const auto primaryProperties = propertiesToJoinedString(mPrimaryOne);
+    if (!mPrimaryOne.properties().empty() && primaryProperties.empty()) {
+        return {};
+    }
+    if (!primaryProperties.empty()) {
+        projections.push_back(primaryProperties);
+    }
+    for(const auto &joinedItem : mJoinedOnes){
+        const auto properties = propertiesToJoinedString(joinedItem.joinedOne);
+        if (!joinedItem.joinedOne.properties().empty() && properties.empty()) {
+            return {};
+        }
+        if (!properties.empty()) {
+            projections.push_back(properties);
+        }
+    }
+    if (projections.empty()) {
+        return {};
+    }
+    queryString.append(string_join(", \n", projections));
     queryString.append(" \n");
 
     queryString.append("FROM ");
-    queryString.append(mPrimaryOne.tabeName());
+    queryString.append(table);
     queryString.append(" \n");
 
+    std::set<std::string> tables{mPrimaryOne.tabeName()};
     for(const auto &joinedItem : mJoinedOnes){
-        queryString.append(joinedToString(joinedItem));
+        if (!tables.insert(joinedItem.joinedOne.tabeName()).second) {
+            return {}; // This API has no table aliases for self/repeated joins.
+        }
+        const auto joined = joinedToString(joinedItem);
+        if (joined.empty()) {
+            return {};
+        }
+        queryString.append(joined);
         queryString.append(" \n");
     }
 
@@ -46,12 +73,7 @@ std::string JoinAbstract::minQueryString() const
 
 std::string JoinAbstract::query_with_trim_consecutive_spaces() const
 {
-    std::string str = queryString();
-    auto new_end = std::unique(str.begin(), str.end(), [](char a, char b) {
-        return a == ' ' && b == ' ';
-    });
-    str.erase(new_end, str.end());
-    return str;
+    return queryString();
 }
 
 std::string JoinAbstract::string_join(const std::string &delimiter, const std::vector<std::string> &container) const

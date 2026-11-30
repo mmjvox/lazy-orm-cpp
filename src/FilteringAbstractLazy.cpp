@@ -1,5 +1,5 @@
 #include "FilteringAbstractLazy.h"
-#include <algorithm>
+#include "SqlComposition.h"
 
 namespace LazyOrm {
 
@@ -30,13 +30,13 @@ const std::string FilteringAbstractLazy::setBackTickForOrderType(DbVariant var) 
 {
     const auto &lowercaseArg = var.toLowerString();
 
-    const auto &descPos = lowercaseArg.find("[desc]");
-    if(descPos!=std::string::npos){
+    const auto descPos = lowercaseArg.rfind("[desc]");
+    if(lowercaseArg.ends_with("[desc]")){
         return DbVariant(var.toString().substr(0, descPos)).setBackTick().append(" DESC");
     }
 
-    const auto &ascPos = lowercaseArg.find("[asc]");
-    if(ascPos!=std::string::npos){
+    const auto ascPos = lowercaseArg.rfind("[asc]");
+    if(lowercaseArg.ends_with("[asc]")){
         return DbVariant(var.toString().substr(0, ascPos)).setBackTick().append(" ASC");
     }
 
@@ -55,13 +55,13 @@ const std::string FilteringAbstractLazy::setDoubleQuoteForOrderType(DbVariant va
 {
     const auto &lowercaseArg = var.toLowerString();
 
-    const auto &descPos = lowercaseArg.find("[desc]");
-    if(descPos!=std::string::npos){
+    const auto descPos = lowercaseArg.rfind("[desc]");
+    if(lowercaseArg.ends_with("[desc]")){
         return DbVariant(var.toString().substr(0, descPos)).setDoubleQuote().append(" DESC");
     }
 
-    const auto &ascPos = lowercaseArg.find("[asc]");
-    if(ascPos!=std::string::npos){
+    const auto ascPos = lowercaseArg.rfind("[asc]");
+    if(lowercaseArg.ends_with("[asc]")){
         return DbVariant(var.toString().substr(0, ascPos)).setDoubleQuote().append(" ASC");
     }
 
@@ -78,27 +78,16 @@ const std::string FilteringAbstractLazy::setDoubleQuoteForOrderType(DbVariant va
 
 std::string FilteringAbstractLazy::filter_conditions() const
 {
-    return
-
-        // GROUP BY
-        groupString() +
-
-        // ORDER BY
-        orderbyString() +
-
-        // LIMIT
-        limitString();
+    std::string result = groupString();
+    SqlComposition::append(result, orderbyString());
+    SqlComposition::append(result, limitString());
+    return result;
 }
 
 
 
 std::string FilteringAbstractLazy::filter_conditions_with_trim_consecutive_spaces(){
-    std::string str = filter_conditions();
-    auto new_end = std::unique(str.begin(), str.end(), [](char a, char b) {
-        return a == ' ' && b == ' ';
-    });
-    str.erase(new_end, str.end());
-    return str;
+    return filter_conditions();
 }
 
 FilterVariant FilteringAbstractLazy::groupConditions() const
@@ -145,23 +134,7 @@ void FilteringAbstractLazy::setFilterForReserved(const std::initializer_list<std
 
 void FilteringAbstractLazy::setFilter(std::initializer_list<LazyOrm::FilterVariant> filterVariantList)
 {
-    std::vector<DbVariant> conditions;
-    for(const auto& item : filterVariantList)
-    {
-        bool singleVal =
-        std::visit([=, &conditions](auto&& arg) -> bool {
-            using T = std::decay_t<decltype(arg)>;
-            if constexpr (std::is_same_v<T, DbVariant>) {
-                conditions.push_back(arg);
-            }
-            return false;
-        }, item);
-
-        if(singleVal)
-        {
-          break;
-        }
-    }
+    auto conditions = SqlComposition::flatten(filterVariantList);
 
     if(conditions.size()<1)
     {
@@ -173,17 +146,17 @@ void FilteringAbstractLazy::setFilter(std::initializer_list<LazyOrm::FilterVaria
     if(filter=="orderby")
     {
         conditions.erase(conditions.begin());
-        setOrderConditions(filterVariantList);
+        setFilter(ORDERBY, FilterVariant(conditions));
     }
     else if(filter=="groupby")
     {
         conditions.erase(conditions.begin());
-        setGroupConditions(filterVariantList);
+        setFilter(GROUPBY, FilterVariant(conditions));
     }
     else if(filter=="limit")
     {
         conditions.erase(conditions.begin());
-        setLimitConditions(filterVariantList);
+        setFilter(LIMIT, FilterVariant(conditions));
     }
 }
 
@@ -219,6 +192,7 @@ void FilteringAbstractLazy::setFilter(const Filters &filter, FilterVariant filte
     case Filters::ORDERBY:
     case Filters::ORDERBY_DESC:
     case Filters::ORDERBY_ASC:
+        mOrderByType = filter;
         mOrderConditions=filterVariant;
         break;
     case Filters::GROUPBY:
@@ -251,6 +225,9 @@ void FilteringAbstractLazy::appendFilter(const Filters &filter, DbVariant &dbVar
     case ORDERBY:
     case ORDERBY_DESC:
     case ORDERBY_ASC:
+        if (filter != ORDERBY) {
+            mOrderByType = filter;
+        }
         mOrderConditions.append(dbVariant);
         break;
     case LIMIT:
@@ -264,7 +241,7 @@ void FilteringAbstractLazy::appendFilter(const Filters &filter, DbVariant &dbVar
 
 void FilteringAbstractLazy::setDESC(bool desc)
 {
-    if(mOrderByType == ORDERBY and desc){
+    if(desc){
         mOrderByType = ORDERBY_DESC;
     }
     else if(mOrderByType == ORDERBY_DESC and !desc){
@@ -274,7 +251,7 @@ void FilteringAbstractLazy::setDESC(bool desc)
 
 void FilteringAbstractLazy::setASC(bool asc)
 {
-    if(mOrderByType == ORDERBY and asc){
+    if(asc){
         mOrderByType = ORDERBY_ASC;
     }
     else if(mOrderByType == ORDERBY_ASC and !asc){
@@ -285,9 +262,14 @@ void FilteringAbstractLazy::setASC(bool asc)
 std::string FilteringAbstractLazy::string_join(const std::string &delimiter, const std::vector<DbVariant> &container, QuoteFor setQuote) const
 {
   size_t size = container.size();
-  size_t endPos = container.size()-1;
   std::string output;
   for(size_t i = 0; i < size; ++i) {
+        if (container[i].trim().empty()) {
+            continue;
+        }
+        if (!output.empty()) {
+            output.append(delimiter);
+        }
         if(setQuote==GroupType){
             output.append(container[i].setBackTick());
         }
@@ -299,9 +281,6 @@ std::string FilteringAbstractLazy::string_join(const std::string &delimiter, con
         }
         else {
             output.append(container[i].toString());
-        }
-        if(i!=endPos){
-          output.append(delimiter);
         }
   }
   return output;

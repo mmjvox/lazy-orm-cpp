@@ -101,6 +101,7 @@ protected:
   virtual void appendFilter(const Filters &filter, LazyOrm::DbVariant dbVariant) = 0;
 
   void copyStateFrom(const AbstractLazy &other);
+  bool queryCompositionValid(ParameterDialect dialect) const;
 
   // Bulk UPDATE support.
   // Validates the batch and fills `columns` (ordered column list of the
@@ -139,6 +140,7 @@ protected:
 
 public:
   const static char* version;
+  AbstractLazy &operator=(const AbstractLazy &other);
   virtual std::string queryString() const;
   virtual ParameterizedQuery buildParameterized() const;
 

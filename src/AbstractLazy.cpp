@@ -1,5 +1,6 @@
 #include "AbstractLazy.h"
 #include "RawQueryHelper.h"
+#include "SqlComposition.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -11,6 +12,15 @@
 namespace LazyOrm {
 
 const char *AbstractLazy::version = lazy_orm_version;
+
+AbstractLazy &AbstractLazy::operator=(const AbstractLazy &other)
+{
+    if (this != &other) {
+        copyStateFrom(other);
+        getCurrentFilters() = other.getFilter();
+    }
+    return *this;
+}
 
 void AbstractLazy::copyStateFrom(const AbstractLazy &other)
 {
@@ -39,6 +49,46 @@ void AbstractLazy::copyStateFrom(const AbstractLazy &other)
 void AbstractLazy::setTabeName(const std::string &name)
 {
   mTabeName = name;
+}
+
+bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
+{
+    if (mQueryType == RAW_QUERY || mQueryType == BULK_UPDATE || mQueryType == UNDEFINED || mQueryType == INIT) {
+        return true;
+    }
+    if (DbVariant(mTabeName).trim().empty()) {
+        return false;
+    }
+    if (mQueryType == SELECT || mQueryType == SELECT_DISTINCT) {
+        return (!mProperties.empty() || !mCounts.empty()) &&
+               SqlComposition::limit(getFilter().limitConditions()).valid;
+    }
+    if (mQueryType != UPDATE && mQueryType != DELETE) {
+        if ((mQueryType == INSERT || mQueryType == INSERT_IGNORE || mQueryType == INSERT_UPDATE) &&
+            dialect != ParameterDialect::MariaDB) {
+            return std::any_of(mProperties.begin(), mProperties.end(), [this](const auto &property) {
+                return mQueryType != INSERT_UPDATE || !property.first.isUpdate();
+            });
+        }
+        return true;
+    }
+    if ((mQueryType == UPDATE && mProperties.empty()) ||
+        !getFilter().groupConditions().empty() || !mHavingFilter.toString().empty()) {
+        return false;
+    }
+    const auto limit = SqlComposition::limit(getFilter().limitConditions());
+    if (!limit.valid) {
+        return false;
+    }
+    if (dialect == ParameterDialect::PostgreSQL) {
+        return getFilter().orderConditions().empty() && limit.values.empty();
+    }
+    if (dialect == ParameterDialect::MariaDB) {
+        return limit.values.size() <= 1;
+    }
+    // SQLite's optional UPDATE_DELETE_LIMIT extension requires LIMIT whenever
+    // ORDER BY is used. Availability of that extension belongs to the caller.
+    return getFilter().orderConditions().empty() || !limit.values.empty();
 }
 
 
@@ -937,6 +987,9 @@ ParameterizedQuery AbstractLazy::buildParameterized() const
 
 std::string AbstractLazy::queryString() const
 {
+  if (!queryCompositionValid(rawQueryDialect())) {
+      return {};
+  }
   switch (mQueryType) {
   case INSERT:
       return insert_query();
@@ -1083,12 +1136,9 @@ void AbstractLazy::trim_consecutive_spaces(std::string &str) {
 
 std::string AbstractLazy::query_with_trim_consecutive_spaces() const
 {
-    std::string str = queryString();
-    auto new_end = std::unique(str.begin(), str.end(), [](char a, char b) {
-        return a == ' ' && b == ' ';
-    });
-    str.erase(new_end, str.end());
-    return str;
+    // Compatibility name: generated separators are composed at their source.
+    // SQL fragments, literals, identifiers and comments must remain opaque.
+    return queryString();
 }
 
 std::list<std::string> AbstractLazy::count_queries() const

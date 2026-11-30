@@ -1,4 +1,5 @@
 #include "PostgreFilteringLazy.h"
+#include "SqlComposition.h"
 
 namespace LazyOrm {
 PostgreFilteringLazy::PostgreFilteringLazy()
@@ -8,63 +9,18 @@ PostgreFilteringLazy::PostgreFilteringLazy()
 
 void PostgreFilteringLazy::setLimitConditions(const std::initializer_list<FilterVariant> &filtersList)
 {
-    std::vector<DbVariant> filters;
-    for(const auto& filter : filtersList)
-    {
-        DbVariant dt = std::visit([=](auto&& arg) -> DbVariant {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, DbVariant>) {
-                    return arg;
-                }
-                else {return {};}
-            }, filter);
-
-        filters.push_back(dt);
-    }
-    if(filters.size()==2)
-    {
-        mLimitConditions=filters;
-    }
-    else if(filters.size()==1)
-    {
-        mLimitConditions=filters[0];
-    }
+    const auto filters = SqlComposition::flatten(filtersList);
+    mLimitConditions = filters.size() == 1 ? FilterVariant(filters.front()) : FilterVariant(filters);
 }
 
 void PostgreFilteringLazy::setOrderConditions(const std::initializer_list<FilterVariant> &filtersList)
 {
-    std::vector<DbVariant> filters;
-    for(const auto& filter : filtersList)
-    {
-        DbVariant dt = std::visit([=](auto&& arg) -> DbVariant {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, DbVariant>) {
-                    return arg;
-                }
-                else {return {};}
-            }, filter);
-
-        filters.push_back(dt);
-    }
-    mOrderConditions=filters;
+    mOrderConditions = SqlComposition::flatten(filtersList);
 }
 
 void PostgreFilteringLazy::setGroupConditions(const std::initializer_list<FilterVariant> &filtersList)
 {
-    std::vector<DbVariant> filters;
-    for(const auto& filter : filtersList)
-    {
-        DbVariant dt = std::visit([=](auto&& arg) -> DbVariant {
-                using T = std::decay_t<decltype(arg)>;
-                if constexpr (std::is_same_v<T, DbVariant>) {
-                    return arg;
-                }
-                else {return {};}
-            }, filter);
-
-        filters.push_back(dt);
-    }
-    mGroupConditions=filters;
+    mGroupConditions = SqlComposition::flatten(filtersList);
 }
 
 std::string PostgreFilteringLazy::orderbyString() const
@@ -93,31 +49,16 @@ std::string PostgreFilteringLazy::orderbyString() const
 
 std::string PostgreFilteringLazy::limitString() const
 {
+    const auto parsed = SqlComposition::limit(mLimitConditions);
+    if (!parsed.valid) {
+        return {};
+    }
     if(mLimitConditions.empty())
     {
         return {};
     }
 
-    std::vector<DbVariant> limits;
-    std::visit([&limits](auto&& arg) {
-        using T = std::decay_t<decltype(arg)>;
-        if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-            if(arg.size()==3 && arg[1].toString()==","){
-                limits = {arg[0], arg[2]};
-            } else {
-                limits = arg;
-            }
-        }
-        else if constexpr (std::is_same_v<T, DbVariant>) {
-            const std::string value = arg.toString();
-            const auto comma = value.find(',');
-            if(comma != std::string::npos){
-                limits = {DbVariant(value.substr(0, comma)).trim(), DbVariant(value.substr(comma + 1)).trim()};
-            } else {
-                limits = {arg};
-            }
-        }
-    }, mLimitConditions);
+    const auto &limits = parsed.values;
 
     if(limits.empty()){
         return {};
@@ -170,9 +111,14 @@ void PostgreFilteringLazy::operator=(const FilteringAbstractLazy &abstractLaz)
 std::string PostgreFilteringLazy::string_join(const std::string &delimiter, const std::vector<DbVariant> &container, QuoteFor setQuote) const
 {
   size_t size = container.size();
-  size_t endPos = container.size()-1;
   std::string output;
   for(size_t i = 0; i < size; ++i) {
+        if (container[i].trim().empty()) {
+            continue;
+        }
+        if (!output.empty()) {
+            output.append(delimiter);
+        }
         if(setQuote==GroupType){
             output.append(container[i].setDoubleQuote());
         }
@@ -184,9 +130,6 @@ std::string PostgreFilteringLazy::string_join(const std::string &delimiter, cons
         }
         else {
             output.append(container[i].toString());
-        }
-        if(i!=endPos){
-          output.append(delimiter);
         }
   }
   return output;

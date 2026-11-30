@@ -1043,8 +1043,10 @@ TEST_CASE("SQLite converts comma pagination to OFFSET form", "[parameterized][li
     const auto parameterized = query.buildParameterized();
     REQUIRE(Catch::trim(parameterized.sql) == R"(SELECT `id` FROM users LIMIT ? OFFSET ? ;)");
     REQUIRE(parameterized.params.size() == 2);
-    requireInteger(parameterized.params[0], 5);
-    requireInteger(parameterized.params[1], 10);
+    // The regular SQLite scalar input is native LIMIT offset,count syntax.
+    REQUIRE(query.queryString() == "SELECT `id` FROM users LIMIT 5,10 ;");
+    requireInteger(parameterized.params[0], 10);
+    requireInteger(parameterized.params[1], 5);
 }
 
 TEST_CASE("copies transfer count properties", "[copy][counts]")
@@ -1179,8 +1181,8 @@ TEST_CASE("join separates select lists of joined tables with commas", "[join][ma
             "`student`.`name`, \n"
             "`grade`.`grade`, \n"
             "`grade`.`passed` \n"
-            "FROM student \n"
-            "LEFT JOIN grade ON `student`.`id` = `grade`.`student_id` \n"
+            "FROM `student` \n"
+            "LEFT JOIN `grade` ON `student`.`id` = `grade`.`student_id` \n"
             ";");
 }
 
@@ -1405,9 +1407,9 @@ TEST_CASE("join separates select lists for multiple joined tables", "[join][mari
             "`grade`.`grade`, \n"
             "`grade`.`passed`, \n"
             "`classes`.`title` \n"
-            "FROM student \n"
-            "LEFT JOIN grade ON `student`.`id` = `grade`.`student_id` \n"
-            "INNER JOIN classes ON `student`.`id` = `classes`.`student_id` \n"
+            "FROM `student` \n"
+            "LEFT JOIN `grade` ON `student`.`id` = `grade`.`student_id` \n"
+            "INNER JOIN `classes` ON `student`.`id` = `classes`.`student_id` \n"
             ";");
     REQUIRE(sql.find(",,") == std::string::npos);
     REQUIRE(sql.find("SELECT \n,") == std::string::npos);
