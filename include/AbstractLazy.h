@@ -111,6 +111,10 @@ protected:
   // convention of bulk_insert_query().
   bool prepareBulkUpdate(std::vector<DbVariant> &columns,
                          std::vector<DbVariant> &updateColumns) const;
+  // Bulk INSERT rows must expose the same columns in the same map order.
+  // This keeps regular SQL value positions consistent with the first row,
+  // matching the validation performed by the parameterized path.
+  bool bulkInsertRowsValid() const;
   // Name of the temporary staging table, identical for CREATE, INSERT,
   // UPDATE and DROP statements.
   std::string bulkUpdateStagingName() const;

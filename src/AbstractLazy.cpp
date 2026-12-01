@@ -676,6 +676,42 @@ bool AbstractLazy::prepareBulkUpdate(std::vector<DbVariant> &columns,
     return true;
 }
 
+bool AbstractLazy::bulkInsertRowsValid() const
+{
+    if(mBatchProperties.empty() || mBatchProperties.front().empty())
+    {
+        return false;
+    }
+
+    const auto &firstRow = mBatchProperties.front();
+    std::vector<std::string> columnNames;
+    columnNames.reserve(firstRow.size());
+    for(const auto &[key, value] : firstRow)
+    {
+        columnNames.push_back(key.toCleanString());
+    }
+
+    for(const auto &row : mBatchProperties)
+    {
+        if(row.size() != columnNames.size())
+        {
+            return false;
+        }
+
+        auto column = columnNames.begin();
+        for(const auto &[key, value] : row)
+        {
+            if(column == columnNames.end() || key.toCleanString() != *column)
+            {
+                return false;
+            }
+            ++column;
+        }
+    }
+
+    return true;
+}
+
 std::string AbstractLazy::bulkUpdateStagingName() const
 {
     std::string schema, table;

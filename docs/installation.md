@@ -18,7 +18,7 @@ This guide explains how to install and build LazyOrm-CPP in your project.
 
 1. Clone the repository:
 ```bash
-git clone https://github.com/your-repo/lazy-orm-cpp.git
+git clone https://github.com/mmjvox/lazy-orm-cpp.git
 cd lazy-orm-cpp
 ```
 
@@ -74,7 +74,7 @@ Or use CMake's `find_package` after installation:
 ```cmake
 find_package(lazyorm REQUIRED)
 add_executable(my_app main.cpp)
-target_link_libraries(my_app PRIVATE lazyorm)
+target_link_libraries(my_app PRIVATE lazyorm::lazyorm)
 ```
 
 
@@ -107,9 +107,9 @@ After installation, include LazyOrm-CPP headers in your code:
 ## Database Drivers
 
 LazyOrm-CPP is a query builder and does not include database drivers.
-Query builder of LazyOrm-CPP supprots:
+Query builder of LazyOrm-CPP supports:
 
-- **MariaDB/MySQL**`
+- **MariaDB/MySQL**
 - **PostgreSQL**
 - **SQLite**
 
@@ -145,7 +145,7 @@ int main() {
 
 Compile:
 ```bash
-g++ -std=c++20 test.cpp -o test -I/usr/local/include -L/usr/local/lib -llazyorm
+g++ -std=c++20 test.cpp -o test -I/usr/local/include/LazyOrm -I/usr/local/include/LazyVariant -L/usr/local/lib -llazyorm -llazyvariant
 ```
 
 ## Troubleshooting

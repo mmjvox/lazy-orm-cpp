@@ -151,16 +151,14 @@ std::string PostgreLazy::delete_query() const
 
 std::string PostgreLazy::bulk_insert_query() const
 {
-  if(mBatchProperties.size()<1)
+  if(!bulkInsertRowsValid())
   {
       return {};
   }
 
-  size_t columnsCount=0;
   std::vector<std::string> keys, values;
 
   auto &firstRow = mBatchProperties.front();
-  columnsCount=firstRow.size();
 
   for(const auto &[key, value] : firstRow)
   {
@@ -169,11 +167,6 @@ std::string PostgreLazy::bulk_insert_query() const
 
   for(const auto &mapItem : mBatchProperties)
   {
-    if(columnsCount!=mapItem.size())
-    {
-        return {};
-    }
-
     std::vector<std::string> rowValues;
     for(const auto &[key, value] : mapItem)
     {

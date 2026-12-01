@@ -369,14 +369,11 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         return result;
     }
     case BULK_INSERT: {
-        if (mBatchProperties.empty()) {
+        if (!bulkInsertRowsValid()) {
             return {};
         }
 
         const auto &firstRow = mBatchProperties.front();
-        if (firstRow.empty()) {
-            return {};
-        }
         std::vector<std::string> columns;
         std::vector<std::string> columnNames;
         for (const auto &[key, value] : firstRow) {

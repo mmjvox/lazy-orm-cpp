@@ -24,6 +24,13 @@ LazyOrm-CPP provides a fluent, type-safe API for building SQL queries. The libra
 | `Result` | Result container for query results |
 | `ResultRow` | Single row result container |
 | `DbList` | List variant for IN clauses |
+| `ParameterizedQuery` | Generated SQL and its ordered, typed parameter values |
+| `JoinAbstract` | Abstract base for join query builders |
+| `JoinMariadb` | MariaDB join query builder |
+
+Declarations below are in namespace `LazyOrm` unless otherwise stated. `DbVariant`,
+`DbList`, `Result`, and `ResultRow` are provided by the `lazyvariant` dependency;
+their headers are available through the library's public dependency.
 
 ---
 
@@ -261,6 +268,37 @@ lazy->operator[](LazyOrm::PrimaryKey) = "id";
 
 ---
 
+#### Unique Keys
+
+```cpp
+void setUniqueKeys(const std::initializer_list<std::string> &uniqueKeys);
+std::vector<std::string> & operator[](const LazyOrm::Unique_Keys &uniqueKeys);
+std::vector<std::string> uniqueKeys() const;
+```
+
+`setUniqueKeys()` replaces the stored conflict-column list. The subscript returns
+a mutable reference to that list, owned by the query builder; `uniqueKeys()`
+returns a copy. These methods do not create database constraints.
+
+For PostgreSQL and SQLite `INSERT_UPDATE`, a nonempty list supplies the
+`ON CONFLICT (...)` target. The update clause is emitted only when there are also
+properties whose keys start with `[update]`. Without both, generation produces
+the INSERT without an upsert clause. MariaDB uses `ON DUPLICATE KEY UPDATE` and
+does not use this list to select a conflict target.
+
+**Example:**
+```cpp
+LazyOrm::PostgreLazy upsert("users", LazyOrm::INSERT_UPDATE);
+upsert["email"] = "john@example.com";
+upsert["name"] = "John";
+upsert["[update]name"] = "Jane";
+upsert.setUniqueKeys({"email"});
+// Equivalent: upsert[LazyOrm::UniqueKeys] = {"email"};
+std::vector<std::string> keys = upsert.uniqueKeys();
+```
+
+---
+
 #### Count
 
 ```cpp
@@ -367,6 +405,11 @@ virtual std::string queryString() const;
 ```
 Generates the SQL query string.
 
+The query builder only generates SQL; it does not execute it. The regular
+`AbstractLazy` getters above return copies, except `getFilter()`, which returns a
+const reference owned by the builder. Subscript overloads return mutable
+references to builder-owned state and must not outlive the builder.
+
 **Example:**
 ```cpp
 std::string sql = lazy->queryString();
@@ -375,9 +418,37 @@ std::string sql = lazy->queryString();
 ---
 
 ```cpp
+virtual ParameterizedQuery buildParameterized() const;
+```
+
+Returns SQL with placeholders and a separate parameter collection by value. The
+base implementation returns an empty `ParameterizedQuery`; `MariadbLazy`,
+`PostgreLazy`, and `SqliteLazy` override it for their dialects. Calls through an
+`AbstractLazy` pointer or reference dispatch to the concrete override. The
+generic `LazyOrm` class requires its DBMS-taking overload, documented below.
+
+See [ParameterizedQuery](#parameterizedquery) for placeholder rules, parameter
+ordering, raw-query restrictions, and failure behavior.
+
+**Example:**
+```cpp
+LazyOrm::PostgreLazy query("users", LazyOrm::SELECT);
+query << "id" << "name";
+query[LazyOrm::WHERE] = {{"age", ">=", 18}};
+const LazyOrm::AbstractLazy &builder = query;
+LazyOrm::ParameterizedQuery parameterized = builder.buildParameterized();
+// parameterized.sql: SELECT "id","name" FROM users WHERE ("age" >= $1) ;
+// parameterized.params: {18}
+```
+
+---
+
+```cpp
 static void trim_consecutive_spaces(std::string& str);
 ```
-Static method to trim consecutive spaces.
+Collapses consecutive ASCII spaces in place. This utility does not parse SQL and
+also changes spaces inside literals and comments; do not apply it to SQL whose
+whitespace must be preserved.
 
 **Example:**
 ```cpp
@@ -389,9 +460,10 @@ LazyOrm::AbstractLazy::trim_consecutive_spaces(sql);
 ---
 
 ```cpp
-virtual std::string query_with_trim_consecutive_spaces();
+virtual std::string query_with_trim_consecutive_spaces() const;
 ```
-Generates query with trimmed spaces.
+Compatibility alias for `queryString()`. It preserves SQL whitespace despite its
+historical name.
 
 **Example:**
 ```cpp
@@ -427,11 +499,36 @@ std::string sqliteSql = lazyOrm.queryString(LazyOrm::LazyOrm::DBMS_TYPE::Sqlite3
 
 ---
 
+```cpp
+ParameterizedQuery buildParameterized(const DBMS_TYPE &dbms) const;
+```
+
+Copies the stored query state into the selected backend builder and returns its
+parameterized SQL. It does not change the original builder or execute SQL.
+Unsupported enum values return an empty `ParameterizedQuery`. Use this overload
+to choose the dialect; `LazyOrm` has no default parameterized dialect. Its
+DBMS-taking overload hides the no-argument base method, whose implementation
+returns an empty result if called explicitly through `AbstractLazy`.
+
+**Example:**
+```cpp
+LazyOrm::LazyOrm query;
+query[LazyOrm::SELECT] = "users";
+query << "id";
+query[LazyOrm::WHERE] = {{"id", "=", 7}};
+auto parameterized = query.buildParameterized(LazyOrm::LazyOrm::Postgres);
+// parameterized.sql: SELECT "id" FROM users WHERE ("id" = $1) ;
+// parameterized.params: {7}
+```
+
+---
+
 #### Copy Operations
 
 ```cpp
 LazyOrm(const AbstractLazy& abstractLaz);
 void operator=(const AbstractLazy& abstractLaz);
+void operator=(const LazyOrm& other);
 ```
 Copy constructor and assignment operator.
 
@@ -467,6 +564,98 @@ Supported database management systems.
 
 ---
 
+## ParameterizedQuery
+
+Declared in `ParameterizedQuery.h`:
+
+```cpp
+struct ParameterizedQuery
+{
+    std::string sql;
+    std::vector<DbVariant> params;
+};
+```
+
+The result owns both members. It remains usable after the source builder is
+changed or destroyed. Pass `sql` and the corresponding values to your database
+client; LazyOrm-CPP does not bind values, prepare statements, or execute queries.
+The client's binding API determines any additional lifetime requirements.
+
+- PostgreSQL SQL uses `$1`, `$2`, etc.; MariaDB and SQLite SQL use positional `?`.
+- In structured queries, parameters follow SQL placeholder order. Properties are
+  traversed in `std::map` key order, not insertion order. Batch values are visited
+  row by row, in each row's map order; filter and pagination values follow their
+  SQL clauses.
+- `params` contains `DbVariant` values rather than quoted SQL strings. Ordinary
+  structured queries retain the legacy string sentinels: case-insensitive
+  `"null"`, `"true"`, and `"false"` become null/boolean operands. `BULK_UPDATE`
+  retains typed string cells, and `RAW_QUERY` retains the supplied values.
+- In structured queries, identifiers, operators, raw conditions, and explicit
+  `[no']` / ``[no`]`` SQL fragments are not bound. Non-numeric LIMIT expressions
+  also remain SQL text. These fragments must be appropriate for the chosen
+  backend and trusted by the caller. Parameterization does not validate arbitrary
+  SQL fragments. `RAW_QUERY` values are always bound, including strings with
+  these prefixes.
+- Invalid query composition, rejected bulk input, an unsupported query type, or
+  an invalid raw-placeholder contract returns `{}`: empty `sql` and `params`.
+  Check `sql.empty()` before execution. No separate error message is provided.
+  A valid query can have no parameters, so `params.empty()` alone is not an error.
+- `BULK_UPDATE` generates multiple statements; a single driver prepare call may
+  not accept that SQL. The caller must use a suitable execution/binding strategy.
+
+### RAW_QUERY parameters
+
+For `RAW_QUERY`, `sql` is returned unchanged. Parameters come from the property
+map in ascending key order (lexicographic for string keys). Explicit key/value
+entries contribute their values, including empty strings. Key-only shorthand
+(`<< "value"` or `setProperties(vector<string>)`) contributes the keys themselves.
+
+PostgreSQL requires numbered placeholders with every index from 1 through
+`params.size()` referenced at least once; repeats and out-of-order references are
+allowed. PostgreSQL `?` is treated as an operator. MariaDB and SQLite require
+exactly one positional `?` per value and reject numbered `$N` placeholders on the
+parameterized path, even though the regular substitution path accepts `$N`.
+Placeholder-like text in literals, quoted identifiers, and comments is ignored
+according to the backend's scanner rules. Malformed placeholder tokens, missing
+values, and extra values return an empty result.
+
+```cpp
+LazyOrm::PostgreLazy raw;
+raw[LazyOrm::RAW_QUERY] = "SELECT $2, $1, $2;";
+raw["a"] = 7;
+raw["b"] = "hello";
+auto parameterized = raw.buildParameterized();
+// parameterized.sql: SELECT $2, $1, $2;
+// parameterized.params: {7, "hello"}
+```
+
+### Exposed implementation helpers
+
+`RawQueryHelper.h` is installed as a public header by CMake, so its
+`LazyOrm::RawQuery` scanner, parameter-resolution helpers, and supporting types
+are accessible to consumers. They support the query builders' implementation;
+they are not a separate consumer query-building or SQL-validation API. Use
+`RAW_QUERY` with `queryString()` or `buildParameterized()` for application code.
+
+`AbstractLazy::ParameterDialect` is likewise publicly declared:
+
+```cpp
+enum class ParameterDialect
+{
+    PostgreSQL,
+    MariaDB,
+    SQLite
+};
+```
+
+It is used by the parameter builder and protected implementation hooks such as
+`parameterizedQuery()` and `rawQueryDialect()`. It is not a dialect argument to
+the consumer-facing generation methods. Choose a concrete backend class or
+`LazyOrm::DBMS_TYPE` instead. Public exposure of these helpers does not establish
+an additional application-facing contract.
+
+---
+
 ## Database-Specific Classes
 
 ### MariadbLazy
@@ -489,6 +678,11 @@ lazyOrm[LazyOrm::INSERT] = "users";
 LazyOrm::MariadbLazy lazyOrm("users", LazyOrm::INSERT);
 ```
 
+`MariadbLazy` also provides
+`ParameterizedQuery buildParameterized() const override;`, using `?`
+placeholders. It inherits the other common query-building methods from
+`AbstractLazy`.
+
 ---
 
 ### PostgreLazy
@@ -507,6 +701,11 @@ PostgreLazy(const std::string &table, const Query &queryType);
 LazyOrm::PostgreLazy lazyOrm;
 lazyOrm[LazyOrm::INSERT] = "users";
 ```
+
+`PostgreLazy` also provides
+`ParameterizedQuery buildParameterized() const override;`, using numbered
+`$N` placeholders. It inherits the other common query-building methods from
+`AbstractLazy`.
 
 ---
 
@@ -527,6 +726,11 @@ LazyOrm::SqliteLazy lazyOrm;
 lazyOrm[LazyOrm::INSERT] = "users";
 ```
 
+`SqliteLazy` also provides
+`ParameterizedQuery buildParameterized() const override;`, using `?`
+placeholders. It inherits the other common query-building methods from
+`AbstractLazy`.
+
 ---
 
 ## FilteringAbstractLazy
@@ -539,7 +743,7 @@ Base class for filtering operations.
 
 ```cpp
 void setFilterForReserved(const LazyOrm::FilterVariant &variant);
-void setFilterForReserved(const std::vector<LazyOrm::FilterVariant> &variantList);
+void setFilterForReserved(const std::initializer_list<std::pair<LazyOrm::Filters, LazyOrm::FilterVariant>> &variantList);
 void setFilter(std::initializer_list<LazyOrm::FilterVariant> filterVariantList);
 void setFilter(const Filters &filter, std::initializer_list<LazyOrm::FilterVariant> filterVariantList);
 void setFilter(const Filters &filter, LazyOrm::FilterVariant filterVariant);
@@ -599,9 +803,11 @@ FilterVariant groupConditions() const;
 #### Query String
 
 ```cpp
-std::string filter_conditions() const;
 std::string filter_conditions_with_trim_consecutive_spaces();
 ```
+
+`filter_conditions_with_trim_consecutive_spaces()` is the public compatibility
+entry point. The underlying `filter_conditions()` helper is protected.
 
 ---
 
@@ -617,7 +823,9 @@ std::string limitString() const override;
 std::string groupString() const override;
 ```
 
-Generate filter clauses for specific databases.
+These generic overrides return empty strings; `FilteringLazy` stores
+dialect-independent filter state for `LazyOrm`. Choose the backend through
+`LazyOrm::queryString(dbms)` or `LazyOrm::buildParameterized(dbms)` to render it.
 
 ---
 
@@ -690,7 +898,7 @@ std::string toString() const;
 ```cpp
 LazyOrm::WhereFilter wf = {{"age", ">", "18"}};
 std::string whereClause = wf.toString();
-// Output: WHERE `age` > '18'
+// whereClause: " WHERE (`age` > '18') "
 ```
 
 ---
@@ -713,10 +921,11 @@ HAVING clause builder (extends WhereFilter).
 
 ```cpp
 HavingFilter();
-HavingFilter(std::string str);
-HavingFilter(DbVariant variant);
-// Inherits all WhereFilter constructors
+using WhereFilter::WhereFilter;
 ```
+
+The default constructor is implicit. Other constructors, including the string,
+`DbVariant`, vector, and initializer-list forms, are inherited from `WhereFilter`.
 
 **Example:**
 ```cpp
@@ -727,27 +936,21 @@ LazyOrm::HavingFilter hf = {{"COUNT(*)", ">", "2"}};
 
 ## DbVariant
 
-Variant type supporting multiple data types.
+Variant type supporting multiple data types, declared in the `lazyvariant`
+dependency's `DbVariant.h`.
 
 ### Constructors
 
 ```cpp
-DbVariant();  // monostate
-DbVariant(std::string value);
-DbVariant(const char* value);
-DbVariant(unsigned short value);
-DbVariant(unsigned int value);
-DbVariant(unsigned long value);
-DbVariant(unsigned long long value);
-DbVariant(short value);
-DbVariant(int value);
-DbVariant(long value);
-DbVariant(long long value);
-DbVariant(float value);
-DbVariant(double value);
-DbVariant(long double value);
-DbVariant(bool value);
+using Base = std::variant<std::monostate,std::string,UnsignedIntegerVariant,SignedIntegerVariant,SignedFloatingPointVariant,bool,BlobType,DbListType>;
+using Base::variant;
 ```
+
+Construction is inherited from `std::variant`; `DbVariant{}` default-constructs a
+monostate. Strings (including string literals), unsigned and signed integer
+types, floating-point types, booleans, `BlobType`, and `DbListType` are supported.
+The numeric alternatives are themselves variants containing the corresponding
+C++ numeric types.
 
 **Example:**
 ```cpp
@@ -782,13 +985,53 @@ long long num = v.toLongLong();      // 123
 
 ---
 
+#### Blobs and Lists
+
+```cpp
+bool isBlob() const;
+BlobType toBlob() const;
+bool isList() const;
+DbListType toList() const;
+```
+
+`isBlob()` tests whether the stored alternative is `BlobType` (a
+`std::vector<ByteType>`). `toBlob()` returns a copy for a blob, the bytes of a
+string for a string, one byte (`0` or `1`) for a boolean, and the bytes of
+`toString()` for other alternatives. Numeric conversion therefore produces text
+bytes, not the native binary representation. `ByteType` is `std::byte` when
+available, otherwise `uint8_t`.
+
+`isList()` tests for the `DbListType` alternative. `toList()` returns a copy of
+that list, or an empty list for any other alternative. An empty list alone does
+not distinguish a stored empty list from a non-list value; check `isList()`.
+`DbListType` supports `size()`, `empty()`, bounds-checked `at()`, and const
+iteration. Element references and iterators refer to that list copy and must not
+outlive it. `DbList` constructs the list alternative for IN conditions; the
+parameterized builder expands an IN/NOT IN list into one placeholder per value.
+
+**Example:**
+```cpp
+#include "DbList.h"
+
+LazyOrm::DbVariant blob = LazyOrm::BlobType{LazyOrm::ByteType{0x41}};
+bool binary = blob.isBlob();               // true
+LazyOrm::BlobType bytes = blob.toBlob();   // copy
+
+LazyOrm::DbVariant ids = LazyOrm::DbList{1, 2, 3};
+bool listValue = ids.isList();              // true
+auto values = ids.toList();                // keep the copy alive while iterating
+auto first = values.at(0).toLongLong();     // 1
+```
+
+---
+
 #### String Operations
 
 ```cpp
 std::string toLowerString() const;
 std::string toUpperString() const;
 bool empty();
-const size_t lenght() const;
+const size_t length() const;
 bool contains(std::string substr) const;
 bool startsWith(std::string prefix, bool caseSensitive=true) const;
 std::string trim() const;
@@ -809,6 +1052,7 @@ bool hasHello = v.contains("Hello");    // true
 ```cpp
 std::string setQuote() const;
 std::string setBackTick() const;
+std::string setDoubleQuote() const;
 std::string toCleanString() const;
 bool isUpdate() const;
 ```
@@ -822,13 +1066,35 @@ std::string backticked = v.setBackTick();  // "`John`"
 
 ---
 
+#### Column Aliases
+
+```cpp
+static const std::string as(const std::string &columnName, const std::string &asName);
+```
+
+Returns `columnName + " as " + asName` by value for use as a projection key.
+It does not quote, escape, or validate either argument itself; identifier
+formatting is performed when the query builder renders the projection.
+
+```cpp
+LazyOrm::MariadbLazy query("users", LazyOrm::SELECT);
+query << LazyOrm::DbVariant::as("name", "display_name");
+```
+
+---
+
 #### Type Detection
 
 ```cpp
+bool isMonostate();
 bool isNumeric() const;
 DbVariant alterStringToBestMatchType();
 DbVariant alterStringToNumber();
 ```
+
+`isMonostate()` checks the empty alternative and is non-const in the header.
+`isNumeric()` tests whether a stored string parses completely as a number; it
+returns false for alternatives that already store numeric values.
 
 **Example:**
 ```cpp
@@ -861,9 +1127,12 @@ Variant for filter conditions.
 
 ```cpp
 FilterVariant();
-FilterVariant(DbVariant v);
+using std::variant<DbVariant, std::vector<DbVariant>>::variant;
 FilterVariant(std::vector<DbVariant> v);
 ```
+
+Scalar construction (including from `DbVariant`) is inherited from
+`std::variant`; the vector constructor is declared explicitly.
 
 **Example:**
 ```cpp
@@ -909,6 +1178,111 @@ void setList(std::vector<DbVariant> list);
 
 ---
 
+## JoinAbstract and JoinMariadb
+
+Declared in `JoinAbstract.h` and `JoinMariadb.h`. `JoinAbstract` is an abstract
+join builder; `JoinMariadb` is its concrete MariaDB implementation. Join builders
+are separate from `AbstractLazy` and do not provide `buildParameterized()`.
+
+### Join descriptors
+
+```cpp
+enum Primary { Primary };
+enum Joins { Joins };
+enum JoinRole { LeftJoin, RightJoin, InnerJoin, FullJoin, CrossJoin };
+
+struct Joined
+{
+    JoinRole joinRole;
+    LazyOrm joinedOne;
+    std::string joinedColumn;
+    std::string primaryColumn;
+
+    Joined(const JoinRole &joinRole, const LazyOrm &joinedOneLazyOrm,
+           const std::string &joinedColumn, const std::string &primaryColumn);
+};
+```
+
+`Joined` copies the supplied query and column names. The column arguments are
+the joined table's column first, then the primary table's column. A non-cross
+join produces `primaryTable.primaryColumn = joinedTable.joinedColumn`; every
+join uses the same primary query. `CrossJoin` ignores the column names.
+
+### JoinAbstract methods
+
+```cpp
+JoinAbstract();
+LazyOrm & operator[](const enum Primary &primary);
+std::vector<Joined> & operator[](const enum Joins &joinType);
+const LazyOrm & primaryOne() const;
+
+virtual std::string propertiesToJoinedString(const LazyOrm &lazyOrm) const = 0;
+virtual std::string joinedToString(const Joined &joined) const = 0;
+virtual std::string queryString() const = 0;
+std::string query_with_trim_consecutive_spaces() const;
+```
+
+Use `[LazyOrm::Primary]` to configure the stored primary query and
+`[LazyOrm::Joins]` to replace or append join descriptors. These return mutable
+references to state owned by the join builder. `primaryOne()` returns a const
+reference to the same primary query. References must not outlive the builder;
+normal `std::vector` invalidation rules apply to elements of the join list.
+
+The public virtual rendering methods are also extension points for derived join
+builders: `propertiesToJoinedString()` renders a query's projections,
+`joinedToString()` renders one join clause, and `queryString()` renders the full
+SELECT. `query_with_trim_consecutive_spaces()` returns `queryString()` unchanged,
+preserving whitespace despite its name.
+
+### JoinMariadb methods and limitations
+
+```cpp
+JoinMariadb();
+std::string propertiesToJoinedString(const LazyOrm &lazyOrm) const override;
+std::string joinedToString(const Joined &joined) const override;
+std::string queryString() const override;
+```
+
+Projection keys are rendered in map order with MariaDB identifier quoting and
+table qualification. The primary projections precede the joined projections;
+join descriptors retain their vector order. `propertiesToJoinedString()` uses
+the supplied query's table and property keys, not its property values or filters.
+`joinedToString()` uses the descriptor and this join builder's primary table.
+It returns one clause without a statement terminator. `queryString()` combines
+the projections and clauses into a SELECT ending in `;`.
+
+`LeftJoin`, `RightJoin`, `InnerJoin`, and `CrossJoin` are implemented. `FullJoin`
+and invalid join roles return an empty clause and make the full query empty.
+The full query also returns an empty string for missing/invalid table identifiers,
+missing non-cross join columns, invalid projections, or no projections across
+all tables. At least one projection must be supplied explicitly; `"*"` is
+supported. Repeated table names are rejected; there is no table-alias API for
+self joins. Filters stored in the primary or joined query are not transferred
+to the join. There are no public WHERE/HAVING/ORDER BY/GROUP BY/LIMIT setters on
+`JoinMariadb`; the base WHERE/HAVING state is protected, and its filtering object
+is private.
+
+**Example:**
+```cpp
+#include "JoinMariadb.h"
+
+LazyOrm::MariadbLazy users("users", LazyOrm::SELECT);
+users << "name";
+LazyOrm::MariadbLazy orders("orders", LazyOrm::SELECT);
+orders << "total";
+
+LazyOrm::JoinMariadb joined;
+joined[LazyOrm::Primary] = users;
+joined[LazyOrm::Joins] = {
+    {LazyOrm::LeftJoin, orders, "user_id", "id"}
+};
+std::string sql = joined.queryString();
+// SELECT users.name and orders.total, with identifier quoting and
+// LEFT JOIN `orders` ON `users`.`id` = `orders`.`user_id`.
+```
+
+---
+
 ## Transaction
 
 Transaction classes generate SQL text for a sequence of statements. They do not
@@ -936,8 +1310,8 @@ or use `LazyTransaction` and provide its `DBMS_TYPE` to the dispatch methods.
 
 ```cpp
 Transaction();
-Transaction(std::initializer_list<LazyOrm> queries);
-void append(LazyOrm query);
+Transaction(const std::initializer_list<LazyOrm> queries);
+void append(const LazyOrm query);
 std::vector<LazyOrm> queries() const;
 ```
 
@@ -1051,7 +1425,11 @@ std::string statementsOnly = transaction.queryStringWithoutBegining();
 
 ## Result
 
-Result container for query results.
+Result container for query results, declared in the `lazyvariant` dependency's
+`Result.h`. It derives from `std::vector<ResultRow>` and stores rows and metadata
+supplied by the caller or database adapter; the query builders do not populate it.
+Include `ResultRow.h` as well when constructing or using rows, because `Result.h`
+only forward-declares `ResultRow`.
 
 ### Methods
 
@@ -1063,12 +1441,41 @@ void setError(std::string errorMessage);
 std::string errorMessage() const;
 ```
 
+`hasError()` checks only whether the stored error message is nonempty.
+`setError()` replaces that message; it does not change the query state.
+
 **Example:**
 ```cpp
 LazyOrm::Result result;
 if (result.hasError()) {
     std::cout << result.errorMessage() << std::endl;
 }
+```
+
+---
+
+#### Query State
+
+```cpp
+QueryState queryState() const;
+void setQueryState(QueryState newQueryState);
+```
+
+These read and replace caller-managed state. The `QueryState` enum in `Result.h`
+contains `UndefinedQuery`, `QuerySuccess`, `QueryFailed`, `QueryExecuting`, and
+`NoResultQuery`, in that order starting at zero. State changes do not execute SQL
+or change the error message, rows, or other metadata. `setError()` likewise does
+not change the query state.
+
+There is no member initializer for query state or affected-row count. Set each
+explicitly before reading it rather than assuming a default value from the
+inherited vector constructors.
+
+```cpp
+LazyOrm::Result result;
+result.setQueryState(LazyOrm::QueryExecuting);
+result.setQueryState(LazyOrm::QuerySuccess);
+bool succeeded = result.queryState() == LazyOrm::QuerySuccess;
 ```
 
 ---
@@ -1080,14 +1487,23 @@ size_t affectedRows() const;
 void setAffectedRows(size_t affectedRows);
 unsigned long long insertId() const;
 void setInsertId(unsigned long long insertId);
-std::vector<std::string> columnNames();
-std::string columnName(size_t index);
+std::vector<std::string> columnNames() const;
+std::string columnName(size_t index) const;
 size_t columnsSize() const;
 void setColumnNames(const std::vector<std::string> &columnNames);
+void setColumnNames(std::shared_ptr<std::vector<std::string>> columnNamesPtr);
 ```
+
+`columnNames()` returns a copy, and `columnName()` returns an empty string for an
+out-of-range index. The vector setter copies the names; the `shared_ptr` overload
+stores shared ownership of the supplied vector, which must be non-null when
+accessing names. Insert ID is initialized to zero; affected rows must be set
+before reading.
 
 **Example:**
 ```cpp
+result.setAffectedRows(1);
+result.setInsertId(42);
 std::cout << "Affected rows: " << result.affectedRows() << std::endl;
 std::cout << "Insert ID: " << result.insertId() << std::endl;
 ```
@@ -1114,6 +1530,10 @@ std::cout << result.toIndentedString() << std::endl;
 ```cpp
 ResultRow value(unsigned long long index);
 ```
+
+Returns a row by value, or an empty row for an out-of-range index. The method is
+non-const, unlike the metadata getters above. Changing the returned row's values
+does not change the stored row; column-name metadata uses shared ownership.
 
 **Example:**
 ```cpp
@@ -1255,6 +1675,14 @@ enum Primary_Key {
 };
 ```
 
+### Unique_Keys
+
+```cpp
+enum Unique_Keys {
+    UniqueKeys = 0
+};
+```
+
 ---
 
 ## Complete Examples
@@ -1264,6 +1692,7 @@ enum Primary_Key {
 ```cpp
 #include "MariadbLazy.h"
 #include "TransactionMariadb.h"
+#include <iostream>
 
 void CRUDExample() {
     // INSERT
@@ -1329,7 +1758,7 @@ void ComplexWhereExample() {
             {"name", "like", "Jane%"}
         },
         {"AND"},
-        {"age", "between", "18,65"},
+         {"age", "between", "18", "AND", "65"},
         {"AND"},
         {"active", true}
     };

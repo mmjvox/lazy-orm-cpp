@@ -60,6 +60,8 @@ int main() {
 ### Parameterized Queries
 
 ```cpp
+#include "PostgreLazy.h"
+
 LazyOrm::PostgreLazy query;
 query[LazyOrm::SELECT] = "users";
 query << "id" << "name";
@@ -85,7 +87,7 @@ The legacy `queryString()` API remains available. Use `buildParameterized()` whe
 ### Build from Source
 
 ```bash
-git clone https://github.com/your-repo/lazy-orm-cpp.git
+git clone https://github.com/mmjvox/lazy-orm-cpp.git
 cd lazy-orm-cpp
 mkdir build && cd build
 cmake ..
@@ -182,7 +184,7 @@ lazyOrm[LazyOrm::WHERE] = {
         {"name", "like", "Jane%"}
     },
     {"AND"},
-    {"age", "between", "18,65"}
+    {"age", "between", "18", "AND", "65"}
 };
 ```
 

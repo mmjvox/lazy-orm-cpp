@@ -337,6 +337,35 @@ TEST_CASE("parameterized BULK INSERT numbers every row", "[parameterized][bulk_i
     requireString(sqlite.params[3], "second");
 }
 
+TEST_CASE("regular and parameterized BULK INSERT reject mismatched row columns",
+          "[bulk_insert][validation][cross-dialect]")
+{
+    for (const auto makeQuery : {
+             [](auto &query) {
+                 query[LazyOrm::BULK_INSERT] = "users";
+                 query.setProperties({
+                     {{"id", 1}, {"name", "first"}},
+                     {{"id", 2}, {"other", "second"}}
+                 });
+             }
+         }) {
+        LazyOrm::MariadbLazy maria;
+        makeQuery(maria);
+        REQUIRE(maria.queryString().empty());
+        REQUIRE(maria.buildParameterized().sql.empty());
+
+        LazyOrm::PostgreLazy postgre;
+        makeQuery(postgre);
+        REQUIRE(postgre.queryString().empty());
+        REQUIRE(postgre.buildParameterized().sql.empty());
+
+        LazyOrm::SqliteLazy sqlite;
+        makeQuery(sqlite);
+        REQUIRE(sqlite.queryString().empty());
+        REQUIRE(sqlite.buildParameterized().sql.empty());
+    }
+}
+
 template<typename Lazy>
 Lazy bulkUpdateQuery()
 {

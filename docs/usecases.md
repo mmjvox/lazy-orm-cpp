@@ -153,10 +153,10 @@ std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::SELECT] = "users";
 lazyOrm << "name" << "age";
-lazyOrm[LazyOrm::WHERE] = {{"age", "between", "18,65"}};
+lazyOrm[LazyOrm::WHERE] = {{"age", "between", "18", "AND", "65"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `age`,`name` FROM users WHERE (`age` between '18,65') ;
+// Output: SELECT `age`,`name` FROM users WHERE (`age` between '18' AND '65') ;
 ```
 
 #### SELECT with ORDER BY
@@ -1016,7 +1016,7 @@ lazyOrm[LazyOrm::WHERE] = {
         {"email", "like", "%John%"}
     },
     {"AND"},
-    {"age", "between", "18,65"}
+    {"age", "between", "18", "AND", "65"}
 };
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
