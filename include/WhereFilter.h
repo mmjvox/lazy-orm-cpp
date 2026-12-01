@@ -8,6 +8,7 @@ namespace LazyOrm {
 class WhereFilter{
 
     friend class AbstractLazy;
+    friend class JoinAbstract;
 
 private:
     virtual std::string leadingString() const;
@@ -22,7 +23,7 @@ protected:
 
 public:
     WhereFilter();
-    ~WhereFilter();
+    virtual ~WhereFilter();
 
     WhereFilter(std::string str);
     WhereFilter(DbVariant variant);

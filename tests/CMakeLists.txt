@@ -20,6 +20,7 @@ include_directories(
 file(GLOB_RECURSE CppFiles RELATIVE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 
 include(CTest)
+list(APPEND CMAKE_MODULE_PATH "${catch2_SOURCE_DIR}/extras")
 include(Catch)
 
 foreach(each_file ${CppFiles})
@@ -29,4 +30,3 @@ foreach(each_file ${CppFiles})
     target_link_libraries(${EACH_NAME} PRIVATE lazyorm Catch2::Catch2WithMain)
     catch_discover_tests(${EACH_NAME})
 endforeach()
-

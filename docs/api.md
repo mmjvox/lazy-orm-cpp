@@ -1096,6 +1096,12 @@ DbVariant alterStringToNumber();
 `isNumeric()` tests whether a stored string parses completely as a number; it
 returns false for alternatives that already store numeric values.
 
+The numeric getters return zero when conversion fails; they do not modify the
+stored value or expose a separate conversion status. Both string-mutation
+helpers retain the original string if numeric parsing fails. `alterStringToNumber()`
+requires a complete number (surrounding whitespace is accepted), while
+`alterStringToBestMatchType()` also retains its precision-preservation check.
+
 **Example:**
 ```cpp
 LazyOrm::DbVariant v = "123";
@@ -1354,10 +1360,12 @@ including the last query. `queryString()` also appends a space after the beginni
 statement. It preserves the contained SQL exactly; it does not supply missing
 statement terminators or a newline after a line comment. Supply complete,
 backend-appropriate raw fragments (including the newline that ends a line comment
-before subsequent SQL). Transaction generation does not validate SQL or report
-statement-generation errors; an empty statement result is concatenated as-is.
-Validate constituent queries before execution. Nested transactions and savepoints
-are not managed by this API.
+before subsequent SQL). If any constituent query fails generation and returns an
+empty string, both transaction rendering methods return an empty string for the
+whole transaction. No partial transaction SQL is returned, and the stored
+statements remain unchanged. Arbitrary SQL syntax and execution outcomes remain
+the caller's responsibility. Nested transactions and savepoints are not managed
+by this API.
 
 The historical transaction method `query_with_trim_consecutive_spaces()` is kept
 for source compatibility and now returns exactly the same string as
@@ -1428,8 +1436,7 @@ std::string statementsOnly = transaction.queryStringWithoutBegining();
 Result container for query results, declared in the `lazyvariant` dependency's
 `Result.h`. It derives from `std::vector<ResultRow>` and stores rows and metadata
 supplied by the caller or database adapter; the query builders do not populate it.
-Include `ResultRow.h` as well when constructing or using rows, because `Result.h`
-only forward-declares `ResultRow`.
+`Result.h` includes the complete `ResultRow` definition.
 
 ### Methods
 
@@ -1467,9 +1474,13 @@ contains `UndefinedQuery`, `QuerySuccess`, `QueryFailed`, `QueryExecuting`, and
 or change the error message, rows, or other metadata. `setError()` likewise does
 not change the query state.
 
-There is no member initializer for query state or affected-row count. Set each
-explicitly before reading it rather than assuming a default value from the
-inherited vector constructors.
+New results start with `UndefinedQuery`, zero affected rows, zero insert ID,
+and an empty error message, including through inherited vector constructors.
+Assigning a default-constructed `Result` replaces rows and metadata with these
+defaults. `clear()` remains a vector operation that clears rows only. Copy
+assignment commits rows and metadata together after copying succeeds. Moving a
+result transfers its state and resets the source to the default state; self-move
+assignment preserves the object.
 
 ```cpp
 LazyOrm::Result result;
@@ -1496,9 +1507,13 @@ void setColumnNames(std::shared_ptr<std::vector<std::string>> columnNamesPtr);
 
 `columnNames()` returns a copy, and `columnName()` returns an empty string for an
 out-of-range index. The vector setter copies the names; the `shared_ptr` overload
-stores shared ownership of the supplied vector, which must be non-null when
-accessing names. Insert ID is initialized to zero; affected rows must be set
-before reading.
+stores shared ownership of the supplied vector. A null pointer throws
+`std::invalid_argument` without changing the result. Replacing the schema also
+attaches it to existing rows, so iteration, serialization, and row access see
+the same column names. Results without a schema preserve the metadata of
+self-describing inserted rows. Column-name vectors can intentionally be shared
+between results, rows, and callers; externally mutating one changes that shared
+schema. Row values themselves are copied independently.
 
 **Example:**
 ```cpp
@@ -1559,6 +1574,12 @@ DbVariant at(unsigned long long columnIndex) const;
 DbVariant value(unsigned long long columnIndex) const;
 ```
 
+Numeric access uses the stored column index, independently of unordered-map
+iteration order. Missing indices return a monostate; named `value()` returns its
+supplied fallback if either the name or its cell is missing. These row accessors
+retain their existing non-throwing missing-value convention, unlike `Result::at()`,
+which uses vector bounds checking and throws `std::out_of_range`.
+
 **Examples:**
 
 ```cpp
@@ -1580,6 +1601,12 @@ DbVariant secondCol = row.value(1);
 ```cpp
 void insert(const std::string key, const DbVariant dbVariant);
 ```
+
+Inserting an existing column name replaces its cell. A failed new-column
+allocation leaves the cell and shared name list unchanged. `setColumnNamesPtr()`
+rejects null with `std::invalid_argument` before modifying metadata. Rows keep
+shared ownership of their schema after their result is destroyed, and moved-from
+rows retain usable metadata for subsequent insertions.
 
 **Example:**
 ```cpp

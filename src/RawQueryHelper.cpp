@@ -36,13 +36,12 @@ size_t skipQuoted(const std::string &sql, size_t start, char quote, bool backsla
         } else if (sql[i] == quote && i + 1 < size && sql[i + 1] == quote) {
             i += 2;
         } else if (sql[i] == quote) {
-            ++i;
-            break;
+            return i + 1;
         } else {
             ++i;
         }
     }
-    return i;
+    return std::string::npos;
 }
 
 size_t skipLineComment(const std::string &sql, size_t start)
@@ -60,8 +59,20 @@ size_t skipLineComment(const std::string &sql, size_t start)
 ScanResult scan(const std::string &sql, Dialect dialect)
 {
     ScanResult result;
+    if (sql.find_first_not_of(" \t\r\n\f\v") == std::string::npos) {
+        result.valid = false;
+        return result;
+    }
     const size_t size = sql.size();
     size_t i = 0;
+    const auto quoted = [&](size_t start, char quote, bool backslashEscapes) {
+        const auto end = skipQuoted(sql, start, quote, backslashEscapes);
+        if (end == std::string::npos) {
+            result.valid = false;
+            return size;
+        }
+        return end;
+    };
 
     while (i < size) {
         const char c = sql[i];
@@ -69,7 +80,7 @@ ScanResult scan(const std::string &sql, Dialect dialect)
         if (dialect == Dialect::PostgreSQL && (c == 'E' || c == 'e') &&
             i + 1 < size && sql[i + 1] == '\'') {
             // PostgreSQL escape string literal E'...' / e'...'.
-            i = skipQuoted(sql, i + 2, '\'', true);
+            i = quoted(i + 2, '\'', true);
             continue;
         }
 
@@ -78,7 +89,7 @@ ScanResult scan(const std::string &sql, Dialect dialect)
             // MariaDB default mode, not in SQLite or PostgreSQL ordinary
             // strings under standard_conforming_strings=on.
             const bool backslashEscapes = (dialect == Dialect::MariaDB);
-            i = skipQuoted(sql, i + 1, '\'', backslashEscapes);
+            i = quoted(i + 1, '\'', backslashEscapes);
             continue;
         }
 
@@ -86,12 +97,12 @@ ScanResult scan(const std::string &sql, Dialect dialect)
             // In MariaDB default mode (without ANSI_QUOTES), "..." is a
             // string literal that honors backslash escapes.
             const bool backslashEscapes = (dialect == Dialect::MariaDB);
-            i = skipQuoted(sql, i + 1, '"', backslashEscapes);
+            i = quoted(i + 1, '"', backslashEscapes);
             continue;
         }
 
         if (c == '`') {
-            i = skipQuoted(sql, i + 1, '`', false);
+            i = quoted(i + 1, '`', false);
             continue;
         }
 
@@ -102,6 +113,8 @@ ScanResult scan(const std::string &sql, Dialect dialect)
             }
             if (i < size) {
                 ++i;
+            } else {
+                result.valid = false;
             }
             continue;
         }
@@ -141,6 +154,10 @@ ScanResult scan(const std::string &sql, Dialect dialect)
                 } else {
                     ++i;
                 }
+            }
+            // SQLite permits a block comment to run through end-of-input.
+            if (depth != 0 && dialect != Dialect::SQLite) {
+                result.valid = false;
             }
             continue;
         }
@@ -213,6 +230,9 @@ ScanResult scan(const std::string &sql, Dialect dialect)
                 if (isDollarQuote) {
                     const std::string delimiter = sql.substr(i, j - i + 1);
                     const size_t close = sql.find(delimiter, j + 1);
+                    if (close == std::string::npos) {
+                        result.valid = false;
+                    }
                     i = (close == std::string::npos) ? size : (close + delimiter.size());
                     continue;
                 }

@@ -6,6 +6,24 @@ namespace LazyOrm {
 
 JoinAbstract::JoinAbstract() {}
 
+JoinAbstract &JoinAbstract::operator=(const JoinAbstract &other)
+{
+    if (this != &other) {
+        WhereFilter where(other.mWhereFilter);
+        HavingFilter having(other.mHavingFilter);
+        auto joined = other.mJoinedOnes;
+        mPrimaryOne = other.mPrimaryOne;
+        mJoinedOnes.swap(joined);
+        // WHERE assignment deliberately appends. Object assignment must copy
+        // the actual condition tree, including an empty replacement.
+        mWhereFilter.mNestedDbVariant.swap(where.mNestedDbVariant);
+        mWhereFilter.mNestedWhereFilters.swap(where.mNestedWhereFilters);
+        mHavingFilter.mNestedDbVariant.swap(having.mNestedDbVariant);
+        mHavingFilter.mNestedWhereFilters.swap(having.mNestedWhereFilters);
+    }
+    return *this;
+}
+
 LazyOrm &JoinAbstract::operator[](const enum Primary &primary)
 {
     return mPrimaryOne;

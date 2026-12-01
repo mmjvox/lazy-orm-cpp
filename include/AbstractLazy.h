@@ -143,6 +143,7 @@ protected:
   HavingFilter mHavingFilter;
 
 public:
+  virtual ~AbstractLazy() = default;
   const static char* version;
   AbstractLazy &operator=(const AbstractLazy &other);
   virtual std::string queryString() const;

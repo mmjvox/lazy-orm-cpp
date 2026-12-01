@@ -60,7 +60,9 @@ std::string JoinMariadb::joinedToString(const Joined &joined) const
 std::string JoinMariadb::queryString() const
 {
     std::string queryString = minQueryString();
-    if (queryString.empty() || !SqlComposition::limit(mFilter.limitConditions()).valid) {
+    if (queryString.empty() || !SqlComposition::limit(mFilter.limitConditions()).valid ||
+        (!mWhereFilter.empty() && mWhereFilter.toString().empty()) ||
+        (!mHavingFilter.empty() && mHavingFilter.toString().empty())) {
         return {};
     }
 

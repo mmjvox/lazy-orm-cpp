@@ -50,6 +50,8 @@ protected:
 
 public:
     JoinAbstract();
+    virtual ~JoinAbstract() = default;
+    JoinAbstract &operator=(const JoinAbstract &other);
 
     LazyOrm & operator[](const enum Primary &primary);
     std::vector<Joined> & operator[](const enum Joins &joinType);

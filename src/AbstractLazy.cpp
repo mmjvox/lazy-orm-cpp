@@ -53,6 +53,16 @@ void AbstractLazy::setTabeName(const std::string &name)
 
 bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
 {
+    const bool readsWhere = mQueryType == SELECT || mQueryType == SELECT_DISTINCT ||
+        mQueryType == UPDATE || mQueryType == DELETE || mQueryType == COUNT ||
+        mQueryType == CONTAINS || mQueryType == BULK_UPDATE;
+    if (readsWhere && !mWhereFilter.empty() && mWhereFilter.toString().empty()) {
+        return false;
+    }
+    if ((mQueryType == SELECT || mQueryType == SELECT_DISTINCT) &&
+        !mHavingFilter.empty() && mHavingFilter.toString().empty()) {
+        return false;
+    }
     if (mQueryType == RAW_QUERY || mQueryType == BULK_UPDATE || mQueryType == UNDEFINED || mQueryType == INIT) {
         return true;
     }
@@ -73,7 +83,7 @@ bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
         return true;
     }
     if ((mQueryType == UPDATE && mProperties.empty()) ||
-        !getFilter().groupConditions().empty() || !mHavingFilter.toString().empty()) {
+        !getFilter().groupConditions().empty() || !mHavingFilter.empty()) {
         return false;
     }
     const auto limit = SqlComposition::limit(getFilter().limitConditions());
@@ -222,7 +232,8 @@ std::string AbstractLazy::string_join(const std::string &delimiter, const std::v
 bool AbstractLazy::appendPropAsCount(DbVariant prop)
 {
     std::string countKey = prop.toString();
-    countKey.erase(std::remove_if(countKey.begin(), countKey.end(), ::isspace), countKey.end());
+    countKey.erase(std::remove_if(countKey.begin(), countKey.end(),
+        [](unsigned char ch) { return std::isspace(ch); }), countKey.end());
     if(DbVariant(countKey).startsWith("count(", false)){
         std::string propStr = prop.toString();
         size_t start = propStr.find('(');

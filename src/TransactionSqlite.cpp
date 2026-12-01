@@ -28,7 +28,11 @@ std::string TransactionSqlite::queryString() const
     retStr.append("BEGIN TRANSACTION; ");
     for(const auto &query : mQueries)
     {
-        retStr.append(static_cast<SqliteLazy>(query).queryString());
+        const auto sql = static_cast<SqliteLazy>(query).queryString();
+        if (sql.empty()) {
+            return {};
+        }
+        retStr.append(sql);
         retStr.append(" ");
     }
     retStr.append("COMMIT;");
@@ -40,7 +44,11 @@ std::string TransactionSqlite::queryStringWithoutBegining() const
     std::string retStr;
     for(const auto &query : mQueries)
     {
-        retStr.append(static_cast<SqliteLazy>(query).queryString());
+        const auto sql = static_cast<SqliteLazy>(query).queryString();
+        if (sql.empty()) {
+            return {};
+        }
+        retStr.append(sql);
         retStr.append(" ");
     }
     return retStr;

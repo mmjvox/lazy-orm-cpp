@@ -28,7 +28,11 @@ std::string TransactionMariadb::queryString() const
     retStr.append("START TRANSACTION; ");
     for(const auto &query : mQueries)
     {
-        retStr.append(static_cast<MariadbLazy>(query).queryString());
+        const auto sql = static_cast<MariadbLazy>(query).queryString();
+        if (sql.empty()) {
+            return {};
+        }
+        retStr.append(sql);
         retStr.append(" ");
     }
     retStr.append("COMMIT;");
@@ -40,7 +44,11 @@ std::string TransactionMariadb::queryStringWithoutBegining() const
     std::string retStr;
     for(const auto &query : mQueries)
     {
-        retStr.append(static_cast<MariadbLazy>(query).queryString());
+        const auto sql = static_cast<MariadbLazy>(query).queryString();
+        if (sql.empty()) {
+            return {};
+        }
+        retStr.append(sql);
         retStr.append(" ");
     }
     return retStr;

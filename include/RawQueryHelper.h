@@ -58,6 +58,8 @@ struct ResolvedParameter
 // - Line comments: `--` unconditionally in PostgreSQL/SQLite, and `--`
 //   followed by whitespace/control/EOF in MariaDB; `#` in MariaDB only.
 // - Block comments: nested /* */ in PostgreSQL; non-nested in MariaDB/SQLite.
+// - Unterminated quoted tokens/comments are invalid, except SQLite permits
+//   block comments through EOF. Empty/whitespace-only input is invalid.
 // - Dollar-quoted strings ($tag$ ... $tag$): PostgreSQL only.
 // - `?`: positional placeholder in MariaDB/SQLite; JSONB operator in PostgreSQL.
 ScanResult scan(const std::string &sql, Dialect dialect);
