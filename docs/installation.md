@@ -5,9 +5,16 @@ This guide explains how to install and build LazyOrm-CPP in your project.
 ## Requirements
 
 - **CMake**: Version 3.15 or higher
-- **C++ Compiler**: C++20 standard support required
-  - GCC 9.0+
-  - Clang 10.0+
+
+- **C++ Compiler**: A compiler supporting C++20 mode together with a standard
+-  library implementing the features used by LazyOrm-CPP and its `lazyvariant`
+-  dependency, including `std::string::starts_with()`,
+-  `std::string::ends_with()`, and `std::ranges::find_if_not()`.
+-  Floating-point `std::from_chars()` support is also required.
+-  Compiler version alone does not establish compatibility.
+
+  - GCC 12.0+
+  - Clang 19.0+
   - MSVC 19.28+
 
 ## Installation Methods
