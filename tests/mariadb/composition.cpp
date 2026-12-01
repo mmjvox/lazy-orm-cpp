@@ -6,6 +6,7 @@ using namespace QueryBuilderChecks;
 
 TEST_CASE("MariaDB simple condition composition", "[phase33][where]") { simpleConditions<Query>(false); }
 TEST_CASE("MariaDB nested AND OR NOT composition", "[phase33][where][parameterized]") { nestedConditions<Query>(false); }
+TEST_CASE("MariaDB logical tokens do not consume raw SQL", "[phase33][where][parameterized]") { logicalTokenParsing<Query>(false); }
 TEST_CASE("MariaDB repeated WHERE appends preserve ordering", "[phase33][where]") { appendConditions<Query>(false); }
 TEST_CASE("MariaDB empty and replaced groups", "[phase33][where]") { emptyConditions<Query>(false); }
 TEST_CASE("MariaDB NULL and string operands", "[phase33][where][parameterized]") { nullConditions<Query>(false); }

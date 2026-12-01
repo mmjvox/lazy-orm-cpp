@@ -36,8 +36,7 @@ inline std::string logical(const std::vector<DbVariant> &items)
     std::string token = items[0].trim();
     std::transform(token.begin(), token.end(), token.begin(),
                    [](unsigned char ch) { return static_cast<char>(std::toupper(ch)); });
-    if (token == "AND" || token == "OR" || token == "NOT" ||
-        token.starts_with("AND ") || token.starts_with("OR ")) {
+    if (token == "AND" || token == "OR" || token == "NOT" || token == "AND NOT" || token == "OR NOT") {
         return token;
     }
     return {};

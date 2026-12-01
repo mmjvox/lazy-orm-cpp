@@ -113,6 +113,43 @@ void nestedConditions(bool postgre)
 }
 
 template<class Lazy>
+void logicalTokenParsing(bool postgre)
+{
+    for (const std::string raw : {
+        "OR 1=1",
+        "AND some_column = 1",
+        "or 1=1",
+        "aNd some_column = 1",
+        "oR another_column = 2"
+    }) {
+        auto query = select<Lazy>();
+        query.setNestedWhere(WhereFilter(raw));
+        requireQuery(query, postgre,
+            "SELECT `id` FROM items WHERE " + raw + " ;",
+            "SELECT `id` FROM items WHERE " + raw + " ;", {});
+    }
+
+    auto query = select<Lazy>();
+    query.setNestedWhere(WhereFilter(std::vector<WhereFilter>{
+        WhereFilter(std::vector<DbVariant>{"a", 1}),
+        WhereFilter(std::string("  aNd  ")),
+        WhereFilter(std::vector<DbVariant>{"b", 2}),
+        WhereFilter(std::string("\t oR \n")),
+        WhereFilter(std::vector<DbVariant>{"c", 3}),
+        WhereFilter(std::string(" nOt ")),
+        WhereFilter(std::vector<DbVariant>{"d", 4}),
+        WhereFilter(std::string(" AnD NoT ")),
+        WhereFilter(std::vector<DbVariant>{"e", 5}),
+        WhereFilter(std::string(" oR NoT ")),
+        WhereFilter(std::vector<DbVariant>{"f", 6})
+    }));
+    requireQuery(query, postgre,
+        "SELECT `id` FROM items WHERE ((`a` = '1') AND (`b` = '2') OR (`c` = '3') AND NOT (`d` = '4') AND NOT (`e` = '5') OR NOT (`f` = '6')) ;",
+        "SELECT `id` FROM items WHERE ((`a` = ?) AND (`b` = ?) OR (`c` = ?) AND NOT (`d` = ?) AND NOT (`e` = ?) OR NOT (`f` = ?)) ;",
+        {1, 2, 3, 4, 5, 6});
+}
+
+template<class Lazy>
 void appendConditions(bool postgre)
 {
     WhereFilter filter(std::vector<DbVariant>{"a", 1});
