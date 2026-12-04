@@ -18,3 +18,13 @@ TEST_CASE("MariaDB malformed LIMIT cannot become an unbounded query", "[phase33]
 TEST_CASE("MariaDB mutation clause compatibility", "[phase33][composition]") { mutations<Query>(false, true); }
 TEST_CASE("MariaDB SQL fragments preserve whitespace", "[phase33][whitespace][parameterized]") { whitespace<Query>(false); }
 TEST_CASE("MariaDB query state value semantics", "[phase33][state]") { state<Query>(false); }
+
+TEST_CASE("MariaDB independent HAVING construction", "[phase41][having][parameterized]") { simpleHaving<Query>(false); }
+TEST_CASE("MariaDB nested HAVING logical operators", "[phase41][having][parameterized]") { nestedHaving<Query>(false); }
+TEST_CASE("MariaDB HAVING operands and parameter order", "[phase41][having][parameterized]") { havingValues<Query>(false); }
+TEST_CASE("MariaDB HAVING append replacement copy and reuse", "[phase41][having][state]") { havingMutation<Query>(false); }
+TEST_CASE("MariaDB opaque HAVING SQL", "[phase41][having][parameterized]") { rawHaving<Query>(false); }
+TEST_CASE("MariaDB whitespace-only condition groups", "[phase41][where][having]") { emptyConditionRegression<Query>(false); }
+TEST_CASE("MariaDB exact normalized operators and repeated NOT", "[phase41][where][having]") { logicalConditionRegression<Query>(false); }
+TEST_CASE("MariaDB raw condition operand grouping", "[phase41][where][having]") { rawConditionGrouping<Query>(false); }
+TEST_CASE("MariaDB bulk WHERE shares condition semantics", "[phase41][where][bulk_update][parameterized]") { bulkConditionRegression<Query>(false, true); }

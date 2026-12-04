@@ -247,6 +247,253 @@ void havingConditions(bool postgre)
         {true, 2, 3, 9, "hidden", 4});
 }
 
+// HAVING needs its own integration checks: its virtual clause prefix, setter,
+// PostgreSQL conversion and position in SELECT are not tested by WHERE alone.
+template<class Lazy>
+void simpleHaving(bool postgre)
+{
+    auto query = select<Lazy>();
+    query[GROUPBY] = "id";
+    query[HAVING] = {{"kind", "public"}};
+    requireQuery(query, postgre,
+        "SELECT `id` FROM items GROUP BY `id` HAVING (`kind` = 'public') ;",
+        "SELECT `id` FROM items GROUP BY `id` HAVING (`kind` = ?) ;", {"public"});
+
+    query[HAVING].setWhereFilterVector({});
+    query.setNestedHaving(HavingFilter(std::vector<DbVariant>{"[func]COUNT(*)", ">", 2}));
+    query.enableDistinctSelect();
+    requireQuery(query, postgre,
+        "SELECT DISTINCT `id` FROM items GROUP BY `id` HAVING (COUNT(*) > '2') ;",
+        "SELECT DISTINCT `id` FROM items GROUP BY `id` HAVING (COUNT(*) > ?) ;", {2});
+}
+
+template<class Lazy>
+void nestedHaving(bool postgre)
+{
+    auto query = select<Lazy>();
+    query[GROUPBY] = "id";
+    query[HAVING] = {
+        {{"[func]COUNT(*)", ">", 2}, {" oR "}, {"kind", "open"}},
+        {" aNd "}, {" nOt "},
+        {{"[func]SUM(score)", ">", 7}, {"OR NOT"}, {"[func]LOWER(kind)", "NOT"}},
+        {"AND NOT"}, {"hidden", true}
+    };
+    requireQuery(query, postgre,
+        "SELECT `id` FROM items GROUP BY `id` HAVING (((COUNT(*) > '2') OR (`kind` = 'open')) AND NOT ((SUM(score) > '7') OR NOT (LOWER(kind) = 'NOT')) AND NOT (`hidden` = true)) ;",
+        "SELECT `id` FROM items GROUP BY `id` HAVING (((COUNT(*) > ?) OR (`kind` = ?)) AND NOT ((SUM(score) > ?) OR NOT (LOWER(kind) = ?)) AND NOT (`hidden` = ?)) ;",
+        {2, "open", 7, "NOT", true});
+}
+
+template<class Lazy>
+void havingValues(bool postgre)
+{
+    auto query = select<Lazy>();
+    query[WHERE] = {{"tenant", 8}};
+    query[GROUPBY] = "id";
+    query[HAVING] = {
+        {"a", std::monostate{}}, {"b", "NULL"},
+        {"c", "IS", std::monostate{}}, {"d", "IS NOT", "nUlL"},
+        {"e", ""}, {"f", "NULL text"}, {"g", "NOT"}, {"h", "=", std::monostate{}},
+        {"[func]SUM(score)", "BETWEEN", 3, "AND", 9},
+        {"kind", "IN", DbList({1, std::monostate{}, "x", "NULL", "NULL text", "NOT"})},
+        {"kind", "NOT IN", DbList({2, "y"})}, {"flag", "true"}
+    };
+    query[ORDERBY_DESC] = "id";
+    query[LIMIT] = FilterVariant(std::vector<DbVariant>{4, 1});
+    requireQuery(query, postgre,
+        "SELECT `id` FROM items WHERE (`tenant` = '8') GROUP BY `id` HAVING ((`a` IS NULL) AND (`b` IS NULL) AND (`c` IS NULL) AND (`d` IS NOT NULL) AND (`e` = '') AND (`f` = 'NULL text') AND (`g` = 'NOT') AND (`h` = NULL) AND (SUM(score) BETWEEN '3' AND '9') AND (`kind` IN (1,NULL,'x',NULL,'NULL text','NOT')) AND (`kind` NOT IN (2,'y')) AND (`flag` = true)) ORDER BY `id` DESC LIMIT 4 OFFSET 1 ;",
+        "SELECT `id` FROM items WHERE (`tenant` = ?) GROUP BY `id` HAVING ((`a` IS NULL) AND (`b` IS NULL) AND (`c` IS NULL) AND (`d` IS NOT NULL) AND (`e` = ?) AND (`f` = ?) AND (`g` = ?) AND (`h` = ?) AND (SUM(score) BETWEEN ? AND ?) AND (`kind` IN (?,?,?,?,?,?)) AND (`kind` NOT IN (?,?)) AND (`flag` = ?)) ORDER BY `id` DESC LIMIT ? OFFSET ? ;",
+        {8, "", "NULL text", "NOT", std::monostate{}, 3, 9, 1, std::monostate{}, "x",
+         std::monostate{}, "NULL text", "NOT", 2, "y", true, 4, 1});
+}
+
+template<class Lazy>
+void havingMutation(bool postgre)
+{
+    auto query = select<Lazy>();
+    const HavingFilter source{{"[func]COUNT(*)", ">", 2}};
+    query.setNestedHaving(source);
+    query.setNestedHaving(source); // The setter deliberately appends even equal operands.
+    query[HAVING].append({"OR"});
+    query[HAVING].append(std::vector<DbVariant>{"kind", "open"});
+    requireQuery(query, postgre,
+        "SELECT `id` FROM items HAVING (COUNT(*) > '2') AND (COUNT(*) > '2') OR (`kind` = 'open') ;",
+        "SELECT `id` FROM items HAVING (COUNT(*) > ?) AND (COUNT(*) > ?) OR (`kind` = ?) ;", {2, 2, "open"});
+    const auto before = query.queryString();
+    query.setNestedHaving(HavingFilter{});
+    query[HAVING] = HavingFilter{};
+    REQUIRE(query.queryString() == before);
+
+    auto snapshot = query.havingFilter();
+    auto copy = query;
+    const std::vector<WhereFilter> replacement{WhereFilter{{"kind", "new"}}};
+    query[HAVING].setWhereFilterVector(replacement);
+    query[HAVING].setWhereFilterVector(replacement);
+    requireQuery(query, postgre, "SELECT `id` FROM items HAVING (`kind` = 'new') ;",
+                 "SELECT `id` FROM items HAVING (`kind` = ?) ;", {"new"});
+    REQUIRE(copy.queryString() == before);
+    REQUIRE(snapshot == copy.havingFilter());
+    snapshot.append({"other", 7});
+    REQUIRE_FALSE(snapshot == copy.havingFilter());
+    query[HAVING].setWhereFilterVector({});
+    REQUIRE(query.havingFilter().empty());
+    requireQuery(query, postgre, "SELECT `id` FROM items;", "SELECT `id` FROM items;", {});
+    query[HAVING].append({"kind", "reused"});
+    requireQuery(query, postgre, "SELECT `id` FROM items HAVING `kind` = 'reused' ;",
+                 "SELECT `id` FROM items HAVING `kind` = ? ;", {"reused"});
+
+    for (const auto type : {UPDATE, DELETE}) {
+        copy.setQueryType(type);
+        if (type == UPDATE) copy["value"] = 1;
+        REQUIRE(copy.queryString().empty());
+        REQUIRE(copy.buildParameterized().sql.empty());
+        REQUIRE(copy.buildParameterized().params.empty());
+        copy[HAVING].setWhereFilterVector({});
+        REQUIRE_FALSE(copy.queryString().empty());
+        REQUIRE_FALSE(copy.buildParameterized().sql.empty());
+        copy = query;
+    }
+}
+
+template<class Lazy>
+void rawHaving(bool postgre)
+{
+    for (const std::string raw : {"OR 1=1", "AND some_column = 1", "oRdered = 1",
+                                  "COUNT(*) > 2 /* keep    spaces */"}) {
+        auto query = select<Lazy>();
+        query.setNestedHaving(HavingFilter(DbVariant(raw)));
+        requireQuery(query, postgre, "SELECT `id` FROM items HAVING " + raw + " ;",
+                     "SELECT `id` FROM items HAVING " + raw + " ;", {});
+    }
+    auto query = select<Lazy>();
+    query[HAVING] = {{"[func]COUNT(*)", ">", "[no']SUM(score)"}, {"AND"}, {"kind", "open"}};
+    requireQuery(query, postgre,
+        "SELECT `id` FROM items HAVING ((COUNT(*) > SUM(score)) AND (`kind` = 'open')) ;",
+        "SELECT `id` FROM items HAVING ((COUNT(*) > SUM(score)) AND (`kind` = ?)) ;", {"open"});
+}
+
+// These are shared traversal regressions, not a second copy of the WHERE suite.
+template<class Lazy>
+void emptyConditionRegression(bool postgre)
+{
+    for (const bool having : {false, true}) {
+        auto query = select<Lazy>();
+        auto &filter = having ? static_cast<WhereFilter &>(query[HAVING]) : query[WHERE];
+        filter.setWhereFilterVector({WhereFilter{}, WhereFilter(std::string(" \t\r\n")),
+                                    WhereFilter(std::vector<WhereFilter>{WhereFilter{}})});
+        REQUIRE(filter.empty());
+        REQUIRE(filter.toString().empty());
+        requireQuery(query, postgre, "SELECT `id` FROM items;", "SELECT `id` FROM items;", {});
+        filter.append({"a", 1});
+        const std::string clause = having ? " HAVING " : " WHERE ";
+        requireQuery(query, postgre, "SELECT `id` FROM items" + clause + "(`a` = '1') ;",
+                     "SELECT `id` FROM items" + clause + "(`a` = ?) ;", {1});
+    }
+}
+
+template<class Lazy>
+void logicalConditionRegression(bool postgre)
+{
+    for (const bool having : {false, true}) {
+        const std::string prefix = std::string("SELECT `id` FROM items") + (having ? " HAVING " : " WHERE ");
+        for (const bool append : {false, true}) {
+            auto query = select<Lazy>();
+            auto &filter = having ? static_cast<WhereFilter &>(query[HAVING]) : query[WHERE];
+            const std::vector<std::vector<DbVariant>> entries{
+                {"NOT"}, {"NOT"}, {"a", 1}, {" aNd\t NoT "}, {"b", 2},
+                {" oR ", " nOt "}, {"NOT"}, {"c", 3}};
+            WhereFilter group;
+            if (append) {
+                for (const auto &entry : entries) group.append(entry);
+            } else {
+                std::vector<WhereFilter> children;
+                for (const auto &entry : entries) children.emplace_back(entry);
+                group.setWhereFilterVector(children);
+            }
+            filter = group;
+            requireQuery(query, postgre,
+                prefix + "(NOT NOT (`a` = '1') AND NOT (`b` = '2') OR NOT NOT (`c` = '3')) ;",
+                prefix + "(NOT NOT (`a` = ?) AND NOT (`b` = ?) OR NOT NOT (`c` = ?)) ;", {1, 2, 3});
+        }
+
+        auto query = select<Lazy>();
+        auto &filter = having ? static_cast<WhereFilter &>(query[HAVING]) : query[WHERE];
+        filter = WhereFilter{{"OR"}, {"a", 1}, {"AND"}, {"OR"}, {"b", 2}, {"AND"}};
+        requireQuery(query, postgre, prefix + "((`a` = '1') OR (`b` = '2')) ;",
+                     prefix + "((`a` = ?) OR (`b` = ?)) ;", {1, 2});
+        filter.setWhereFilterVector({WhereFilter(std::string("AND")), WhereFilter(std::string("NOT")), WhereFilter{}});
+        REQUIRE_FALSE(filter.empty());
+        REQUIRE(query.queryString().empty());
+        REQUIRE(query.buildParameterized().sql.empty());
+        REQUIRE(query.buildParameterized().params.empty());
+    }
+}
+
+template<class Lazy>
+void rawConditionGrouping(bool postgre)
+{
+    for (const bool having : {false, true}) {
+        auto query = select<Lazy>();
+        auto &filter = having ? static_cast<WhereFilter &>(query[HAVING]) : query[WHERE];
+        const std::string prefix = std::string("SELECT `id` FROM items") + (having ? " HAVING " : " WHERE ");
+        filter = WhereFilter(std::vector<WhereFilter>{WhereFilter(std::string("x = 1 OR y = 2")),
+                            WhereFilter(std::string("AND")), WhereFilter{{"z", 3}}});
+        requireQuery(query, postgre,
+            prefix + "((x = 1 OR y = 2) AND (`z` = '3')) ;",
+            prefix + "((x = 1 OR y = 2) AND (`z` = ?)) ;", {3});
+        filter.setWhereFilterVector({});
+        filter = WhereFilter(std::vector<WhereFilter>{WhereFilter(std::string("NOT")),
+                            WhereFilter(std::string("x = 1 OR y = 2 /* keep    spaces */"))});
+        requireQuery(query, postgre,
+            prefix + "(NOT (x = 1 OR y = 2 /* keep    spaces */)) ;",
+            prefix + "(NOT (x = 1 OR y = 2 /* keep    spaces */)) ;", {});
+    }
+}
+
+template<class Lazy>
+void bulkConditionRegression(bool postgre, bool maria)
+{
+    Lazy query;
+    query[LazyOrm::BULK_UPDATE] = "items";
+    query.setPrimaryKey("id");
+    query.setProperties(std::list<std::map<DbVariant, DbVariant>>{{{"id", 1}, {"value", "NULL"}}});
+    query[WHERE].append(std::vector<DbVariant>{"a", std::monostate{}});
+    query[WHERE].append(std::vector<DbVariant>{"b", "IS NOT", std::monostate{}});
+    query[WHERE].append(std::vector<DbVariant>{"c", "IN", DbList({2, std::monostate{}, "x"})});
+    query[WHERE].append(std::vector<DbVariant>{"d", "=", "NULL"});
+    query[WHERE].append(std::vector<DbVariant>{"e", "true"});
+    const std::string alias = postgre || maria ? "t." : "";
+    const auto column = [&](const std::string &name) { return alias + dialectSql("`" + name + "`", postgre); };
+    const auto placeholder = [&](size_t index) { return postgre ? "$" + std::to_string(index) : "?"; };
+    const std::string regular = "((" + column("a") + " IS NULL) AND (" + column("b") + " IS NOT NULL) AND (" +
+        column("c") + " IN (2,NULL,'x')) AND (" + column("d") + " = NULL) AND (" + column("e") + " = true))";
+    const std::string parameterized = "((" + column("a") + " IS NULL) AND (" + column("b") + " IS NOT NULL) AND (" +
+        column("c") + " IN (" + placeholder(3) + "," + placeholder(4) + "," + placeholder(5) + ")) AND (" +
+        column("d") + " = " + placeholder(6) + ") AND (" + column("e") + " = " + placeholder(7) + "))";
+    REQUIRE(query.queryString().find(regular) != std::string::npos);
+    auto bound = query.buildParameterized();
+    REQUIRE(bound.sql.find(parameterized) != std::string::npos);
+    const std::vector<DbVariant> values{1, "NULL", 2, std::monostate{}, "x", std::monostate{}, true};
+    REQUIRE(bound.params.size() == values.size());
+    for (size_t i = 0; i < values.size(); ++i) {
+        REQUIRE(bound.params[i].typeName() == values[i].typeName());
+        REQUIRE(bound.params[i].toString() == values[i].toString());
+    }
+    // The staging cell keeps its typed string contract; only WHERE uses the
+    // ordinary filter NULL/boolean sentinel contract.
+    REQUIRE(query.queryString().find("VALUES ('1','NULL')") != std::string::npos);
+
+    query[WHERE].setWhereFilterVector({WhereFilter{}, WhereFilter{{"a", 3}},
+        WhereFilter(std::vector<DbVariant>{" oR ", " nOt "}), WhereFilter(std::string("NOT")),
+        WhereFilter{}, WhereFilter{{"b", 4}}, WhereFilter(std::string("AND"))});
+    REQUIRE(query.queryString().find("((" + column("a") + " = '3') OR NOT NOT (" + column("b") + " = '4'))") != std::string::npos);
+    bound = query.buildParameterized();
+    REQUIRE(bound.sql.find("((" + column("a") + " = " + placeholder(3) + ") OR NOT NOT (" + column("b") + " = " + placeholder(4) + "))") != std::string::npos);
+    REQUIRE(bound.params.size() == 4);
+    REQUIRE(bound.params[2].toLongLong() == 3);
+    REQUIRE(bound.params[3].toLongLong() == 4);
+}
+
 template<class Filter>
 void ordering(bool postgre)
 {

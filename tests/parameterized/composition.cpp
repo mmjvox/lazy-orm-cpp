@@ -1,7 +1,37 @@
 #include "../query_builder_checks.h"
+#include <type_traits>
 
 namespace orm = LazyOrm;
 using QueryBuilderChecks::dialectSql;
+
+TEMPLATE_TEST_CASE("Bulk UPDATE rejects HAVING rather than dropping a restriction",
+                   "[phase41][having][bulk_update][parameterized]",
+                   orm::MariadbLazy, orm::PostgreLazy, orm::SqliteLazy)
+{
+    TestType query;
+    query[orm::BULK_UPDATE] = "items";
+    query.setPrimaryKey("id");
+    query.setProperties(std::list<std::map<orm::DbVariant, orm::DbVariant>>{
+        {{"id", 1}, {"value", "new"}}});
+    query[orm::WHERE] = {{"id", 1}};
+    const auto before = query.queryString();
+    const auto parameters = query.buildParameterized();
+    REQUIRE_FALSE(before.empty());
+    REQUIRE_FALSE(parameters.sql.empty());
+    query.setNestedHaving(orm::HavingFilter{{"id", 99}});
+    REQUIRE(query.queryString().empty());
+    REQUIRE(query.buildParameterized().sql.empty());
+    REQUIRE(query.buildParameterized().params.empty());
+    query[orm::Having::HAVING].setWhereFilterVector({});
+    REQUIRE(query.queryString() == before);
+    const auto reused = query.buildParameterized();
+    REQUIRE(reused.sql == parameters.sql);
+    REQUIRE(reused.params.size() == parameters.params.size());
+    for (size_t i = 0; i < parameters.params.size(); ++i) {
+        REQUIRE(reused.params[i].typeName() == parameters.params[i].typeName());
+        REQUIRE(reused.params[i].toString() == parameters.params[i].toString());
+    }
+}
 
 TEST_CASE("FilterVariant retains both scalar and vector alternatives", "[phase33][filtervariant]")
 {
@@ -141,4 +171,54 @@ TEST_CASE("ordinary write values agree on typed NULL and legacy sentinels", "[ph
             REQUIRE(bound.params[4].toString() == "");
         }
     }
+}
+
+TEMPLATE_TEST_CASE("condition filters retain construction and append-like assignment contracts",
+                   "[phase41][where][having][state]", orm::WhereFilter, orm::HavingFilter)
+{
+    const std::string leading = std::is_same_v<TestType, orm::HavingFilter> ? " HAVING " : " WHERE ";
+    const TestType raw(std::string("a = 1"));
+    const TestType variant(orm::DbVariant("a = 1"));
+    REQUIRE(raw == variant);
+    REQUIRE(raw.toString() == leading + "a = 1 ");
+    REQUIRE(TestType(orm::DbVariant{}).empty());
+
+    const TestType leaf(std::vector<orm::DbVariant>{"a", 1});
+    const TestType initializer(std::initializer_list<std::variant<std::vector<orm::DbVariant>, orm::DbVariant>>{
+        orm::DbVariant("a"), orm::DbVariant(1)});
+    REQUIRE(leaf == initializer);
+    REQUIRE(leaf.nestedWhereFilters().empty());
+    REQUIRE(leaf.nestedDbVariant().size() == 1);
+    REQUIRE(leaf.nestedDbVariant().front().size() == 2);
+    REQUIRE(leaf.toString() == leading + "`a` = '1' ");
+    const TestType group(std::vector<orm::WhereFilter>{leaf});
+    REQUIRE_FALSE(group == leaf); // Equality compares tree state, not SQL equivalence.
+    REQUIRE(group.nestedDbVariant().empty());
+    REQUIRE(group.nestedWhereFilters().size() == 1);
+
+    TestType copy(leaf);
+    REQUIRE(copy == leaf);
+    copy = copy;
+    copy = TestType{};
+    REQUIRE(copy == leaf);
+    copy = TestType(std::vector<orm::DbVariant>{"b", 2});
+    REQUIRE(copy.toString() == leading + "(`a` = '1') AND (`b` = '2') ");
+    REQUIRE(leaf.toString() == leading + "`a` = '1' ");
+    copy.append(std::vector<orm::WhereFilter>{orm::WhereFilter(std::string("OR")), orm::WhereFilter{{"c", 3}}});
+    // A vector append is a nested group; leading OR inside it has no left operand.
+    REQUIRE(copy.toString() == leading + "(`a` = '1') AND (`b` = '2') AND (`c` = '3') ");
+    copy.append({std::vector<orm::DbVariant>{"d", 4}, orm::DbVariant("OR"),
+                 std::vector<orm::DbVariant>{"e", 5}});
+    REQUIRE(copy.toString() == leading + "(`a` = '1') AND (`b` = '2') AND (`c` = '3') AND (`d` = '4') OR (`e` = '5') ");
+    const std::vector<orm::WhereFilter> replacement{orm::WhereFilter{{"new", 6}}};
+    copy.setWhereFilterVector(replacement);
+    const auto replaced = copy;
+    copy.setWhereFilterVector(replacement);
+    REQUIRE(copy == replaced);
+    copy.setWhereFilterVector({});
+    REQUIRE(copy.empty());
+    REQUIRE(copy.nestedWhereFilters().empty());
+    REQUIRE(copy.nestedDbVariant().empty());
+    copy.append(std::vector<orm::DbVariant>{"reused", 7});
+    REQUIRE(copy.toString() == leading + "`reused` = '7' ");
 }

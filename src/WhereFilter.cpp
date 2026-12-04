@@ -133,26 +133,11 @@ void WhereFilter::append(std::initializer_list<std::variant<std::vector<DbVarian
 void WhereFilter::append(std::vector<DbVariant> variants)
 {
     if (!variants.empty()) {
-        if(variants.size()==1)
-        {
-            const auto & var = variants.at(0).toUpperString();
-            if(var=="AND" || var=="OR"  || var=="NOT" || var=="AND NOT" || var=="OR NOT")
-            {
-                makeNested();
-                mNestedWhereFilters.emplace_back(std::vector<DbVariant>{var});
-                return;
-            }
-        }
-        if(variants.size()==2)
-        {
-            const auto & var1 = variants.at(0).toUpperString();
-            const auto & var2 = variants.at(1).toUpperString();
-            if((var1=="AND" || var1=="OR") && var2=="NOT")
-            {
-                makeNested();
-                mNestedWhereFilters.emplace_back(std::vector<DbVariant>{var1+" "+var2});
-                return;
-            }
+        const auto operation = FilterSql::logical(variants);
+        if (!operation.empty()) {
+            makeNested();
+            mNestedWhereFilters.emplace_back(std::vector<DbVariant>{operation});
+            return;
         }
         if (!mNestedWhereFilters.empty()) {
             mNestedWhereFilters.emplace_back(variants);

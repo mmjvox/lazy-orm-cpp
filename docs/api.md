@@ -932,6 +932,53 @@ The default constructor is implicit. Other constructors, including the string,
 LazyOrm::HavingFilter hf = {{"COUNT(*)", ">", "2"}};
 ```
 
+### Shared WHERE/HAVING condition contract
+
+- `HavingFilter` inherits the condition tree and mutation operations from
+  `WhereFilter`; its clause prefix is `HAVING` rather than `WHERE`.
+- Filter assignment appends a nonempty operand rather than replacing existing
+  state. Empty assignment is a no-op, as is self-assignment. `setNestedWhere()`
+  and `setNestedHaving()` retain this append-like behavior; passing a snapshot
+  structurally equal to the current filter is a no-op. Equality compares the
+  tree representation, not semantic SQL equivalence.
+- Use `setWhereFilterVector()` on either filter to replace its conditions, or
+  pass an empty vector to clear them. Query-object copy assignment, unlike
+  filter assignment, replaces the complete query state.
+- Empty children and whitespace-only fragments do not emit conditions. Exact
+  `AND`, `OR`, `NOT`, `AND NOT`, and `OR NOT` tokens are case-insensitive and
+  whitespace-normalized. `AND`/`OR` followed by a separate `NOT`, including a
+  two-element logical-token vector, is supported. Repeated unary `NOT`s are
+  preserved. Consecutive binary tokens retain the last connective; leading
+  binary and trailing operand-less tokens are ignored. A wholly logical-only
+  restriction fails query generation instead of producing an unrestricted query.
+- Raw SQL is opaque: a fragment beginning with `AND` or `OR` is not a logical
+  token unless the entire fragment is an accepted operator. A raw tree operand
+  is parenthesized when combined or negated; a standalone raw filter remains
+  verbatim. Raw fragments and explicit `[no']`/``[no`]`` value expressions do not
+  add parameters. SQL syntax inside raw fragments is the caller's responsibility.
+- Ordinary identifiers are quoted, even if they look like functions. Use the
+  `[func]` identifier marker for expressions such as `[func]COUNT(*)`. PostgreSQL
+  uses double quotes; MariaDB and SQLite use backticks, including in HAVING.
+- The existing case-insensitive string sentinels `"NULL"`, `"true"`, and
+  `"false"` retain their SQL meanings. `"NULL text"`, `"NOT"`, and the empty
+  string remain ordinary string values. Two-element NULL comparisons use
+  `IS NULL`; explicit `IS`/`IS NOT` NULL comparisons need no bound value. An
+  explicit `=` NULL comparison is not rewritten to `IS NULL` and binds a native
+  NULL in parameterized SQL. `IN`/`NOT IN` expand `DbList` values in list order,
+  including native NULLs. No special rewrite is provided for an empty list.
+- Parameters follow SQL traversal order: WHERE, HAVING, then LIMIT/OFFSET for
+  SELECT. PostgreSQL uses sequential `$N` placeholders; MariaDB and SQLite use
+  `?`. Regular SQL retains legacy scalar literal quoting; parameterized SQL
+  retains native bound types rather than imitating that textual representation.
+- HAVING is emitted by SELECT and SELECT DISTINCT between GROUP BY and ORDER BY.
+  UPDATE, DELETE, and BULK UPDATE reject nonempty HAVING restrictions. Dedicated
+  COUNT/CONTAINS and INSERT-family builders retain their existing behavior of
+  ignoring HAVING. Aggregate/grouping validity is not checked by a SQL parser.
+- Bulk UPDATE WHERE uses the same condition traversal and NULL/boolean sentinel
+  rules. Its staging values retain their separate typed-data contract: a staging
+  string `"NULL"` is still a string. Its existing identifier/operator whitelist
+  and prohibition on raw WHERE expressions remain in effect.
+
 ---
 
 ## DbVariant

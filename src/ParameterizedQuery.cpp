@@ -90,14 +90,15 @@ class ParameterizedBuilder
                (value.typeName() == "string" && value.toLowerString() == "null");
     }
 
-    std::string operand(const DbVariant &value)
+    std::string operand(const DbVariant &value, bool conditionValue = false)
     {
         // Ordinary DbVariant SQL values retain the legacy NULL/boolean string
-        // sentinels. Bulk UPDATE deliberately has its separate typed contract.
-        if (!mBulkMode && nullOperand(value)) {
+        // sentinels, including in Bulk UPDATE's WHERE. Staging values alone
+        // retain Bulk UPDATE's separate typed contract.
+        if ((!mBulkMode || conditionValue) && nullOperand(value)) {
             return bind(DbVariant{});
         }
-        if (!mBulkMode && value.typeName() == "string") {
+        if ((!mBulkMode || conditionValue) && value.typeName() == "string") {
             const auto lower = value.toLowerString();
             if (lower == "true" || lower == "false") {
                 return bind(DbVariant(lower == "true"));
@@ -114,7 +115,7 @@ class ParameterizedBuilder
 
         if (items.size() == 2) {
             const bool isNull = nullOperand(items[1]);
-            return identifier(items[0]) + (isNull ? " IS NULL" : " = " + operand(items[1]));
+            return identifier(items[0]) + (isNull ? " IS NULL" : " = " + operand(items[1], true));
         }
 
         if (items.size() == 3) {
@@ -125,16 +126,16 @@ class ParameterizedBuilder
             if ((operation == "in" || operation == "not in") && items[2].isList()) {
                 std::vector<std::string> placeholders;
                 for (const auto &value : items[2].toList()) {
-                    placeholders.push_back(operand(value));
+                    placeholders.push_back(operand(value, true));
                 }
                 return identifier(items[0]) + " " + items[1].toString() + " (" + join(placeholders, ",") + ")";
             }
-            return identifier(items[0]) + " " + items[1].toString() + " " + operand(items[2]);
+            return identifier(items[0]) + " " + items[1].toString() + " " + operand(items[2], true);
         }
 
         if (items.size() == 5 && items[1].toLowerString() == "between") {
-            const std::string lower = operand(items[2]);
-            const std::string upper = operand(items[4]);
+            const std::string lower = operand(items[2], true);
+            const std::string upper = operand(items[4], true);
             return identifier(items[0]) + " " + items[1].toString() + " " + lower +
                    " " + items[3].toString() + " " + upper;
         }
@@ -146,60 +147,12 @@ class ParameterizedBuilder
         return join(fragments, " ");
     }
 
-    std::string nestedFilter(const WhereFilter &filter)
-    {
-        if (!filter.nestedWhereFilters().empty()) {
-            std::string result;
-            for (const auto &child : filter.nestedWhereFilters()) {
-                result.append(nestedFilter(child));
-            }
-            if (filter.nestedWhereFilters().size() > 1) {
-                return "(" + result + ")";
-            }
-            return result;
-        }
-
-        std::string result;
-        for (const auto &items : filter.nestedDbVariant()) {
-            if (items.size() == 1) {
-                result.append(" " + items[0].toString() + " ");
-            } else {
-                result.append("(" + condition(items) + ")");
-            }
-        }
-        return result;
-    }
-
     std::string filter(const WhereFilter &where, const std::string &leading)
     {
-        if (!mBulkMode) {
-            const auto body = FilterSql::render(where, [this](const auto &items) {
-                return condition(items);
-            });
-            return body.empty() ? "" : leading + body + " ";
-        }
-        if (where.empty()) {
-            return {};
-        }
-
-        std::string body;
-        if (!where.nestedWhereFilters().empty()) {
-            for (const auto &child : where.nestedWhereFilters()) {
-                body.append(nestedFilter(child));
-            }
-            if (where.nestedWhereFilters().size() > 1) {
-                body = "(" + body + ")";
-            }
-        } else {
-            for (const auto &items : where.nestedDbVariant()) {
-                if (items.size() == 1) {
-                    body.append(" " + items[0].toString() + " ");
-                } else {
-                    body.append(condition(items));
-                }
-            }
-        }
-        return leading + body + " ";
+        const auto body = FilterSql::render(where, [this](const auto &items) {
+            return condition(items);
+        }, mBulkMode);
+        return body.empty() ? "" : leading + body + " ";
     }
 
     std::string limit(const FilterVariant &conditions)

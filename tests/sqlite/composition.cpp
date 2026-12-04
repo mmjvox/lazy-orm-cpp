@@ -19,6 +19,16 @@ TEST_CASE("SQLite mutation clause compatibility", "[phase33][composition]") { mu
 TEST_CASE("SQLite SQL fragments preserve whitespace", "[phase33][whitespace][parameterized]") { whitespace<Query>(false); }
 TEST_CASE("SQLite query state value semantics", "[phase33][state]") { state<Query>(false); }
 
+TEST_CASE("SQLite independent HAVING construction", "[phase41][having][parameterized]") { simpleHaving<Query>(false); }
+TEST_CASE("SQLite nested HAVING logical operators", "[phase41][having][parameterized]") { nestedHaving<Query>(false); }
+TEST_CASE("SQLite HAVING operands and parameter order", "[phase41][having][parameterized]") { havingValues<Query>(false); }
+TEST_CASE("SQLite HAVING append replacement copy and reuse", "[phase41][having][state]") { havingMutation<Query>(false); }
+TEST_CASE("SQLite opaque HAVING SQL", "[phase41][having][parameterized]") { rawHaving<Query>(false); }
+TEST_CASE("SQLite whitespace-only condition groups", "[phase41][where][having]") { emptyConditionRegression<Query>(false); }
+TEST_CASE("SQLite exact normalized operators and repeated NOT", "[phase41][where][having]") { logicalConditionRegression<Query>(false); }
+TEST_CASE("SQLite raw condition operand grouping", "[phase41][where][having]") { rawConditionGrouping<Query>(false); }
+TEST_CASE("SQLite bulk WHERE shares condition semantics", "[phase41][where][bulk_update][parameterized]") { bulkConditionRegression<Query>(false, false); }
+
 TEST_CASE("SQLite real DBMS execution is skipped", "[.phase33][.integration][sqlite]")
 {
     SKIP("Real DBMS execution is disabled for tests");

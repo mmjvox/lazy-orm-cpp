@@ -1,6 +1,7 @@
 #include "AbstractLazy.h"
 #include "RawQueryHelper.h"
 #include "SqlComposition.h"
+#include "FilterSql.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -62,6 +63,9 @@ bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
     if ((mQueryType == SELECT || mQueryType == SELECT_DISTINCT) &&
         !mHavingFilter.empty() && mHavingFilter.toString().empty()) {
         return false;
+    }
+    if (mQueryType == BULK_UPDATE && !mHavingFilter.empty()) {
+        return false; // Do not silently drop a restriction on a mutation.
     }
     if (mQueryType == RAW_QUERY || mQueryType == BULK_UPDATE || mQueryType == UNDEFINED || mQueryType == INIT) {
         return true;
@@ -373,18 +377,6 @@ bool isValidBulkWhereOperator(const std::string &op)
            lower == "is" || lower == "is not";
 }
 
-bool isValidBulkLogicalOperator(const std::string &op)
-{
-    std::string upper;
-    upper.reserve(op.size());
-    for(unsigned char ch : op)
-    {
-        upper.push_back(static_cast<char>(std::toupper(ch)));
-    }
-    return upper == "AND" || upper == "OR" || upper == "NOT" ||
-           upper == "AND NOT" || upper == "OR NOT";
-}
-
 bool isValidBulkWhereOperand(const DbVariant &operand)
 {
     const std::string type = operand.typeName();
@@ -416,22 +408,21 @@ bool isValidBulkWhere(const WhereFilter &filter)
                 return false;
             }
         }
-        return true;
     }
 
     for(const auto &items : filter.nestedDbVariant())
     {
-        if(items.empty())
+        if(items.empty() || (items.size() == 1 && items[0].trim().empty()))
         {
-            return false;
+            continue;
+        }
+        if(!FilterSql::logical(items).empty())
+        {
+            continue;
         }
         if(items.size() == 1)
         {
-            if(items[0].typeName() != "string" || !isValidBulkLogicalOperator(items[0].toString()))
-            {
-                return false;
-            }
-            continue;
+            return false; // Raw SQL remains outside the Bulk UPDATE contract.
         }
         if(items[0].typeName() != "string" || !isValidBulkIdentifierComponent(items[0].toString()))
         {
@@ -822,16 +813,17 @@ std::string bulkUpdateCondition(const std::vector<DbVariant> &container, const s
     }
 
     if(container.size()==2){
-        const std::string &equalityOperator = container[1].toLowerString()=="null"? "IS" : "=";
-        return bulkUpdateIdentifier(container[0], alias, quote) + " " + equalityOperator + " " + container[1].setQuote();
+        const bool isNull = container[1].typeName().empty() || container[1].toLowerString()=="null";
+        return bulkUpdateIdentifier(container[0], alias, quote) +
+            (isNull ? " IS NULL" : " = " + FilterSql::value(container[1]));
     }
 
     if(container.size()==3){
-        return bulkUpdateIdentifier(container[0], alias, quote) + " " + container[1].toString() + " " + container[2].setQuote();
+        return bulkUpdateIdentifier(container[0], alias, quote) + " " + container[1].toString() + " " + FilterSql::value(container[2]);
     }
 
     if(container.size()==5 && container[1].toLowerString()=="between"){
-        return bulkUpdateIdentifier(container[0], alias, quote) + " " + container[1].toString() + " " + container[2].setQuote() + " " + container[3].toString() + " " + container[4].setQuote();
+        return bulkUpdateIdentifier(container[0], alias, quote) + " " + container[1].toString() + " " + FilterSql::value(container[2]) + " " + container[3].toString() + " " + FilterSql::value(container[4]);
     }
 
     size_t size = container.size();
@@ -844,39 +836,6 @@ std::string bulkUpdateCondition(const std::vector<DbVariant> &container, const s
         }
     }
     return output;
-}
-
-// Mirrors WhereFilter::toString(WhereFilter) with aliased identifiers,
-// continuing traversal across all sibling conditions and logical operators.
-std::string bulkUpdateNestedWhere(const WhereFilter &filter, const std::string &alias,
-                                  BulkIdentifierQuote quote)
-{
-    if(!filter.nestedWhereFilters().empty())
-    {
-        std::string retStr;
-        for (const auto& whereFilter : filter.nestedWhereFilters()) {
-            retStr.append( bulkUpdateNestedWhere(whereFilter, alias, quote) );
-        }
-        if(filter.nestedWhereFilters().size() > 1){
-            return "(" + retStr + ")";
-        }
-        return retStr;
-    }
-
-    std::string retStr;
-    for (const auto& nestedVectorVariant : filter.nestedDbVariant()) {
-        if(nestedVectorVariant.size() == 1)
-        {
-            retStr.append(" " + nestedVectorVariant.at(0).toString() + " ");
-        }
-        else
-        {
-            retStr.append("(");
-            retStr.append(bulkUpdateCondition(nestedVectorVariant, alias, quote));
-            retStr.append(")");
-        }
-    }
-    return retStr;
 }
 
 }
@@ -902,28 +861,10 @@ std::string AbstractLazy::bulkUpdateWhereString(const std::string &alias,
         break;
     }
 
-    std::string body;
-    if(!mWhereFilter.nestedWhereFilters().empty()){
-        for (const auto& whereFilter : mWhereFilter.nestedWhereFilters()) {
-            body.append(bulkUpdateNestedWhere(whereFilter, alias, identifierQuote));
-        }
-        if(mWhereFilter.nestedWhereFilters().size() > 1){
-            body = "(" + body + ")";
-        }
-    }
-    else if(!mWhereFilter.nestedDbVariant().empty()){
-        for (const auto& nestedVectorVariant : mWhereFilter.nestedDbVariant()) {
-            if(nestedVectorVariant.size() == 1){
-                body.append(" " + nestedVectorVariant.at(0).toString() + " ");
-            } else {
-                body.append("(");
-                body.append(bulkUpdateCondition(nestedVectorVariant, alias, identifierQuote));
-                body.append(")");
-            }
-        }
-    }
-
-    return leading + body + " ";
+    const auto body = FilterSql::render(mWhereFilter, [&](const auto &items) {
+        return bulkUpdateCondition(items, alias, identifierQuote);
+    }, true);
+    return body.empty() ? "" : leading + body + " ";
 }
 
 
