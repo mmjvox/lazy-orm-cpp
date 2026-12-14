@@ -1,186 +1,124 @@
 # Installation
 
-This guide explains how to install and build LazyOrm-CPP in your project.
+LazyOrm requires CMake 3.15 or later and a C++20 compiler and standard library
+with ranges, `std::string::starts_with`, `std::string::ends_with` and floating-point
+`std::from_chars`. The `lazyorm::lazyorm` target propagates C++20, the public
+include directories and the `lazyvariant::lazyvariant` link dependency.
+SQL generation requires no database driver or server.
 
-## Requirements
+## Build and install
 
-- **CMake**: Version 3.15 or higher
-
-- **C++ Compiler**: A compiler supporting C++20 mode together with a standard
--  library implementing the features used by LazyOrm-CPP and its `lazyvariant`
--  dependency, including `std::string::starts_with()`,
--  `std::string::ends_with()`, and `std::ranges::find_if_not()`.
--  Floating-point `std::from_chars()` support is also required.
--  Compiler version alone does not establish compatibility.
-
-  - GCC 12.0+
-  - Clang 19.0+
-  - MSVC 19.28+
-
-## Installation Methods
-
-### CMake
-
-#### Building from Source
-
-1. Clone the repository:
 ```bash
-git clone https://github.com/mmjvox/lazy-orm-cpp.git
+git clone --recurse-submodules https://github.com/mmjvox/lazy-orm-cpp.git
 cd lazy-orm-cpp
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$HOME/lazyorm"
+cmake --build build
+cmake --install build
 ```
 
-2. Create a build directory:
-```bash
-mkdir build
-cd build
-```
+For an existing clone, run `git submodule update --init --recursive` to get the
+pinned dependency. A parent project can also supply the dependency target.
+Otherwise LazyOrm first searches for an installed `lazyvariant` config package.
 
-3. Configure with CMake:
-```bash
-cmake ..
-```
+- **Bundled dependency.** If discovery fails, CMake builds the submodule.
+  To select it explicitly, configure LazyOrm in a fresh build directory with
+  `-DCMAKE_DISABLE_FIND_PACKAGE_lazyvariant=ON`. A full install runs both
+  projects' install rules. Keep the two package directories together when
+  moving the prefix. The LazyOrm config looks for its sibling `lazyvariant`
+  config before loading the exported targets. Leave dependency discovery
+  enabled when configuring the installed consumer.
+- **External dependency.** Install `lazyvariant` first, then configure LazyOrm
+  with `-Dlazyvariant_DIR=/path/to/lib/cmake/lazyvariant` or add its prefix to
+  `CMAKE_PREFIX_PATH`. Installing LazyOrm leaves the external package in its
+  own prefix. Make both packages discoverable when configuring the application.
+  A missing required dependency fails configuration. With the pinned
+  `lazyvariant` 1.3.1 standalone build, explicitly setting
+  `-DCMAKE_INSTALL_INCLUDEDIR=include` avoids an incorrect `/LazyVariant`
+  export. LazyOrm also handles that exact export using the include directory
+  validated by the dependency config.
 
-4. Build the library:
-```bash
-cmake --build .
-```
+For shared libraries on Linux, add `-DBUILD_SHARED_LIBS=ON`. With a
+multi-configuration generator such as Ninja Multi-Config, use the same
+configuration for both commands, for example `cmake --build build --config Release`
+and `cmake --install build --config Release`.
 
-5. Install (optional):
-```bash
-cmake --install .
-```
-
-#### Using an installed lazyvariant
-
-If you installed `lazyvariant` into a custom prefix (for example `/home/mmjvox/dev-libs/install`), point CMake at its package config directory when configuring LazyOrm-CPP:
-
-```bash
-cmake -S . -B build -Dlazyvariant_DIR=/home/mmjvox/dev-libs/install/lib/cmake/lazyvariant
-```
-
-You can also add the prefix to `CMAKE_PREFIX_PATH` or set the `lazyvariant_ROOT` environment variable. When no installed package is found, the build automatically falls back to the bundled submodule (if present).
-
-#### Using in Your CMake Project
-
-Add LazyOrm-CPP to your CMake project using `add_subdirectory`:
+## Use the source tree
 
 ```cmake
 cmake_minimum_required(VERSION 3.15)
-project(MyProject)
-
-# Add LazyOrm-CPP
+project(MyProject LANGUAGES CXX)
 add_subdirectory(path/to/lazy-orm-cpp)
-
-# Link to your target
-add_executable(my_app main.cpp)
-target_link_libraries(my_app PRIVATE lazyorm)
-```
-
-Or use CMake's `find_package` after installation:
-
-```cmake
-find_package(lazyorm REQUIRED)
 add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE lazyorm::lazyorm)
 ```
 
+The original `lazyorm` target remains available in the source build. For a
+source directory outside your project, supply a binary directory as the second
+argument to `add_subdirectory`, for example `add_subdirectory("${ORM_SOURCE}" orm)`.
 
-## Build Options
+## Use an installed package
 
-The following CMake options are available:
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `orm_tests` | `OFF` | Build the LazyOrm-CPP Catch2 suite |
-
-To build tests:
-
-```bash
-cmake -Dorm_tests=ON ..
-cmake --build .
+```cmake
+cmake_minimum_required(VERSION 3.15)
+project(MyProject LANGUAGES CXX)
+find_package(lazyorm CONFIG REQUIRED)
+add_executable(my_app main.cpp)
+target_link_libraries(my_app PRIVATE lazyorm::lazyorm)
 ```
 
-## Including Headers
+For a version check use `find_package(lazyorm 1.1 CONFIG REQUIRED)`. The
+installed version must have the same major version and be at least the requested
+version. Version 1.1.0 satisfies 1.0 and 1.1, and rejects 1.2 and 2.0.
 
-After installation, include LazyOrm-CPP headers in your code:
+Use this `main.cpp` to verify public headers and linking.
 
 ```cpp
-#include "LazyOrm.h"
-#include "MariadbLazy.h"
-#include "PostgreLazy.h"
-#include "SqliteLazy.h"
-```
-
-## Database Drivers
-
-LazyOrm-CPP is a query builder and does not include database drivers.
-Query builder of LazyOrm-CPP supports:
-
-- **MariaDB/MySQL**
-- **PostgreSQL**
-- **SQLite**
-
-
-## Installation Paths
-
-By default, LazyOrm-CPP installs to:
-
-- **Headers**: `/usr/local/include/LazyOrm/`
-- **Library**: `/usr/local/lib/`
-- **CMake config**: `/usr/local/lib/cmake/lazyorm/`
-
-To customize installation paths:
-
-```bash
-cmake -DCMAKE_INSTALL_PREFIX=/custom/path ..
-```
-
-## Verifying Installation
-
-To verify your installation, compile a simple test program:
-
-```cpp
-#include <iostream>
-#include "LazyOrm.h"
+#include <LazyOrm.h>
+#include <Result.h>
 
 int main() {
-    LazyOrm::LazyOrm lazyOrm;
-    std::cout << "LazyOrm-CPP installed successfully!" << std::endl;
-    return 0;
+    LazyOrm::Result rows;
+    LazyOrm::MariadbLazy query("items", LazyOrm::SELECT);
+    query << "id";
+    return rows.hasError() || query.queryString().empty();
 }
 ```
 
-Compile:
+From the application directory, configure and build with the installed prefix.
+
 ```bash
-g++ -std=c++20 test.cpp -o test -I/usr/local/include/LazyOrm -I/usr/local/include/LazyVariant -L/usr/local/lib -llazyorm -llazyvariant
+cmake -S . -B build -DCMAKE_PREFIX_PATH="$HOME/lazyorm"
+cmake --build build
 ```
 
-## Troubleshooting
+For separate installations, use a quoted CMake list such as
+`-DCMAKE_PREFIX_PATH="$HOME/lazyorm;$HOME/lazyvariant"`.
 
-### CMake Version Error
+## Custom installation paths
 
-If you encounter a CMake version error, upgrade your CMake:
+`GNUInstallDirs` controls the locations relative to `CMAKE_INSTALL_PREFIX`.
+Headers go under `${CMAKE_INSTALL_INCLUDEDIR}/LazyOrm`, archives and shared
+libraries under `${CMAKE_INSTALL_LIBDIR}`, and runtime binaries under
+`${CMAKE_INSTALL_BINDIR}`. Package files go under `${CMAKE_INSTALL_LIBDIR}/cmake/lazyorm`.
+
+Use relative paths for relocatable installations. If the library directory is
+outside CMake's usual search paths, point `lazyorm_DIR` directly at its config.
+
 ```bash
-# Ubuntu/Debian
-sudo apt-get install --only-upgrade cmake
-
-# macOS with Homebrew
-brew upgrade cmake
+cmake -S . -B custom -DCMAKE_INSTALL_PREFIX="$HOME/lazyorm" \
+  -DCMAKE_INSTALL_LIBDIR=custom/lib -DCMAKE_INSTALL_INCLUDEDIR=custom/headers
+cmake --build custom
+cmake --install custom
+cmake -S /path/to/app -B app-build -Dlazyorm_DIR="$HOME/lazyorm/custom/lib/cmake/lazyorm"
 ```
 
-### C++20 Support
+## Tests
 
-Ensure your compiler supports C++20:
+`orm_tests` defaults to `OFF`. Enable it to build the Catch2 tests. Native
+builds with the submodule present also exercise standalone package consumers.
+
 ```bash
-g++ --version  # Should be 9.0+
-clang++ --version  # Should be 10.0+
+cmake -S . -B build-tests -Dorm_tests=ON
+cmake --build build-tests
+(cd build-tests && ctest --output-on-failure)
 ```
-
-### Linking Errors
-
-If you encounter linking errors, verify the library path is in your linker search path:
-```bash
-export LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
-```
-
-Or add the path to `/etc/ld.so.conf.d/` and run `sudo ldconfig`.

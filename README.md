@@ -87,24 +87,38 @@ to reset them. See [state and lifetime rules](docs/api.md#query-generation).
 ### Requirements
 
 - CMake 3.15 or higher
-- C++20 compatible compiler (GCC 9+, Clang 10+, MSVC 19.28+)
+- A C++20 compiler and standard library with ranges and floating-point `std::from_chars`
 
 ### Build from Source
 
 ```bash
-git clone https://github.com/mmjvox/lazy-orm-cpp.git
+git clone --recurse-submodules https://github.com/mmjvox/lazy-orm-cpp.git
 cd lazy-orm-cpp
-mkdir build && cd build
-cmake ..
-cmake --build .
+cmake -S . -B build -DCMAKE_INSTALL_PREFIX="$HOME/lazyorm"
+cmake --build build
+cmake --install build
 ```
 
 ### Use in Your Project
 
+Use the source tree directly with an existing application target.
+
 ```cmake
 add_subdirectory(path/to/lazy-orm-cpp)
-target_link_libraries(your_app PRIVATE lazyorm)
+target_link_libraries(your_app PRIVATE lazyorm::lazyorm)
 ```
+
+For an installation, configure your application with `-DCMAKE_PREFIX_PATH="$HOME/lazyorm"` and use the same target.
+
+```cmake
+find_package(lazyorm 1.1 CONFIG REQUIRED)
+target_link_libraries(your_app PRIVATE lazyorm::lazyorm)
+```
+
+The target supplies C++20, headers and `lazyvariant`. CMake prefers an installed
+`lazyvariant` package. In that case, make its prefix available to consumers too.
+The bundled fallback installs both packages together. See the
+[installation guide](docs/installation.md) for custom layouts and dependency selection.
 
 ---
 

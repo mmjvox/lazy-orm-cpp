@@ -1,9 +1,21 @@
 @PACKAGE_INIT@
 
+# Resolve this before nested package configs can change PACKAGE_PREFIX_DIR.
+set_and_check(lazyorm_INCLUDE_DIRS "@PACKAGE_LAZYORM_INSTALL_INCLUDEDIR@")
 include(CMakeFindDependencyMacro)
-find_dependency(lazyvariant CONFIG)
+if(@LAZYORM_BUNDLED_VARIANT@)
+    find_dependency(lazyvariant CONFIG PATHS "${CMAKE_CURRENT_LIST_DIR}/../lazyvariant" NO_DEFAULT_PATH)
+else()
+    find_dependency(lazyvariant CONFIG)
+    # Match the standalone lazyvariant 1.3.1 workaround in CMakeLists.txt.
+    get_target_property(_lazyorm_variant_includes lazyvariant::lazyvariant INTERFACE_INCLUDE_DIRECTORIES)
+    if(_lazyorm_variant_includes STREQUAL "/LazyVariant" AND EXISTS "${lazyvariant_INCLUDE_DIRS}/DbVariant.h")
+        set_property(TARGET lazyvariant::lazyvariant PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${lazyvariant_INCLUDE_DIRS}")
+    endif()
+    unset(_lazyorm_variant_includes)
+endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/lazyormTargets.cmake")
 
-set(lazyorm_INCLUDE_DIRS "${PACKAGE_PREFIX_DIR}/@CMAKE_INSTALL_INCLUDEDIR@/LazyOrm")
 set(lazyorm_LIBRARIES lazyorm::lazyorm)
+check_required_components(lazyorm)

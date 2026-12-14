@@ -1,33 +1,18 @@
 cmake_minimum_required(VERSION 3.15)
 project(lazyorm VERSION 1.1.0 LANGUAGES CXX)
-add_definitions (-Dlazy_orm_version="${CMAKE_PROJECT_VERSION}")
-
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    add_definitions(-DDEBUG_MODE)
-endif()
-
-set(CMAKE_CXX_STANDARD 20)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(GNUInstallDirs)
 
-find_package(lazyvariant CONFIG QUIET)
-
-if(lazyvariant_FOUND)
-    message(STATUS "Using installed lazyvariant ${lazyvariant_VERSION}")
-else()
-    set(_lazyvariant_submodule "")
-    foreach(_candidate IN ITEMS lazy-variant lazy-variant)
-        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/${_candidate}/CMakeLists.txt")
-            set(_lazyvariant_submodule "${_candidate}")
-            break()
-        endif()
-    endforeach()
-
-    if(_lazyvariant_submodule)
-        message(STATUS "lazyvariant not found; using bundled ${_lazyvariant_submodule}")
-        add_subdirectory(${_lazyvariant_submodule} _lazyvariant_submodule)
+set(LAZYORM_BUNDLED_VARIANT OFF)
+if(NOT TARGET lazyvariant::lazyvariant AND NOT TARGET lazyvariant)
+    find_package(lazyvariant CONFIG QUIET)
+    if(lazyvariant_FOUND)
+        message(STATUS "Using installed lazyvariant ${lazyvariant_VERSION}")
+    elseif(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/lazy-variant/CMakeLists.txt")
+        message(STATUS "lazyvariant not found; using bundled lazy-variant")
+        set(LAZYORM_BUNDLED_VARIANT ON)
+        add_subdirectory(lazy-variant _lazyvariant_submodule)
+        target_compile_definitions(lazyvariant PRIVATE $<$<CONFIG:Debug>:DEBUG_MODE>)
     else()
         message(FATAL_ERROR "lazyvariant not found. Install it and set lazyvariant_DIR or provide the submodule.")
     endif()
@@ -39,6 +24,13 @@ if(NOT TARGET lazyvariant::lazyvariant)
     else()
         message(FATAL_ERROR "lazyvariant target is unavailable")
     endif()
+endif()
+
+# Standalone lazyvariant 1.3.1 can export /LazyVariant before GNUInstallDirs
+# is loaded. Its config separately validates the actual installed directory.
+get_target_property(_variant_includes lazyvariant::lazyvariant INTERFACE_INCLUDE_DIRECTORIES)
+if(_variant_includes STREQUAL "/LazyVariant" AND EXISTS "${lazyvariant_INCLUDE_DIRS}/DbVariant.h")
+    set_property(TARGET lazyvariant::lazyvariant PROPERTY INTERFACE_INCLUDE_DIRECTORIES "${lazyvariant_INCLUDE_DIRS}")
 endif()
 
 set(LazyORM_HEADERS
@@ -106,9 +98,11 @@ add_library(lazyorm
     src/JoinMariadb.cpp
 )
 
-target_link_libraries(${PROJECT_NAME} PUBLIC lazyvariant::lazyvariant)
-
-target_compile_definitions(lazyorm PRIVATE LazyOrm_LIBRARY)
+add_library(lazyorm::lazyorm ALIAS lazyorm)
+target_link_libraries(lazyorm PUBLIC lazyvariant::lazyvariant)
+target_compile_features(lazyorm PUBLIC cxx_std_20)
+target_compile_definitions(lazyorm PRIVATE LazyOrm_LIBRARY
+    lazy_orm_version="${PROJECT_VERSION}" $<$<CONFIG:Debug>:DEBUG_MODE>)
 
 
 option(orm_tests "build tests of lazy-orm-cpp" OFF)
@@ -118,42 +112,46 @@ add_subdirectory(tests)
 endif(orm_tests)
 
 
+set(LAZYORM_INSTALL_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}/LazyOrm")
+set(LAZYORM_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/lazyorm")
 target_include_directories(lazyorm
     PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/LazyOrm>
+    $<INSTALL_INTERFACE:${LAZYORM_INSTALL_INCLUDEDIR}>
 )
 
 
 string(JOIN ";" LazyORM_HEADERS_STRING ${LazyORM_HEADERS})
 set_target_properties(lazyorm PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
     PUBLIC_HEADER "${LazyORM_HEADERS_STRING}"
 )
-
-# install(TARGETS lazyorm)
-
 
 include(CMakePackageConfigHelpers)
 configure_package_config_file(
     "${CMAKE_CURRENT_SOURCE_DIR}/Config.cmake.in"
     "${CMAKE_CURRENT_BINARY_DIR}/lazyormConfig.cmake"
-    INSTALL_DESTINATION
-    ${CMAKE_INSTALL_LIBDIR}/cmake/lazyorm
+    INSTALL_DESTINATION "${LAZYORM_INSTALL_CMAKEDIR}"
+    PATH_VARS LAZYORM_INSTALL_INCLUDEDIR
 )
-
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/lazyormConfig.cmake
-#              ${CMAKE_CURRENT_BINARY_DIR}/FooConfigVersion.cmake
-        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/lazyorm)
+write_basic_package_version_file(
+    "${CMAKE_CURRENT_BINARY_DIR}/lazyormConfigVersion.cmake"
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMajorVersion
+)
+install(FILES
+    "${CMAKE_CURRENT_BINARY_DIR}/lazyormConfig.cmake"
+    "${CMAKE_CURRENT_BINARY_DIR}/lazyormConfigVersion.cmake"
+    DESTINATION "${LAZYORM_INSTALL_CMAKEDIR}")
 install(TARGETS lazyorm
     EXPORT lazyormTargets
-    PUBLIC_HEADER DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/LazyOrm
+    PUBLIC_HEADER DESTINATION "${LAZYORM_INSTALL_INCLUDEDIR}"
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
-    INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/LazyOrm
 )
 install(EXPORT lazyormTargets
     FILE lazyormTargets.cmake
     NAMESPACE lazyorm::
-    DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/lazyorm
+    DESTINATION "${LAZYORM_INSTALL_CMAKEDIR}"
 )
