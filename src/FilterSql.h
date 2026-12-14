@@ -7,6 +7,11 @@
 
 namespace LazyOrm::FilterSql {
 
+inline bool nullOperand(const DbVariant &value)
+{
+    return value.typeName().empty() || (value.typeName() == "string" && value.toLowerString() == "null");
+}
+
 inline std::string value(const DbVariant &input)
 {
     if (input.typeName().empty()) {
@@ -19,7 +24,7 @@ inline std::string value(const DbVariant &input)
             if (!first) {
                 result += ",";
             }
-            result += item.typeName() == "string" || item.typeName().empty()
+            result += item.typeName() == "string" || item.typeName().empty() || item.isBlob()
                 ? value(item) : item.toString();
             first = false;
         }

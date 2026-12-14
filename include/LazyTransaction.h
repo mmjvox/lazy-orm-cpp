@@ -10,7 +10,7 @@ class LazyTransaction : public Transaction
 {
 public:
 
-    enum DBMS_TYPE
+    enum DBMS_TYPE : unsigned int
     {
         Postgres=0,
         MariaDB,

@@ -9,6 +9,126 @@
 
 namespace orm = LazyOrm;
 
+TEST_CASE("Result serialization distinguishes missing SQL values from text", "[phase5][result]")
+{
+    orm::ResultRow row;
+    row.insert("v", std::monostate{});
+    REQUIRE(row.toString() == R"({"v":null})");
+    REQUIRE(row.toIndentedString() == "\n  {\n   \"v\":null\n  }");
+    row.insert("v", "NULL");
+    REQUIRE(row.toString() == R"({"v":"NULL"})");
+    orm::Result result;
+    result.setQueryState(static_cast<orm::QueryState>(99));
+    REQUIRE(static_cast<unsigned>(result.queryState()) == 99);
+    REQUIRE_FALSE(result.hasError());
+}
+
+TEST_CASE("Result allocator range and list constructors initialize metadata", "[phase5][result]")
+{
+    orm::ResultRow row;
+    row.insert("key", 3);
+    std::array rows{row};
+    orm::Result::allocator_type allocator;
+    orm::Result empty(allocator), sized(1, allocator), filled(1, row, allocator);
+    orm::Result range(rows.begin(), rows.end(), allocator), list({row}, allocator);
+    orm::Result fromVector(std::vector<orm::ResultRow>{row}, allocator);
+    for (const auto *value : {&empty, &sized, &filled, &range, &list, &fromVector}) {
+        REQUIRE(value->queryState() == orm::UndefinedQuery);
+        REQUIRE(value->affectedRows() == 0);
+        REQUIRE(value->insertId() == 0);
+        REQUIRE(value->columnNames().empty());
+        REQUIRE(value->errorMessage().empty());
+    }
+    for (const auto *value : {&filled, &range, &list, &fromVector}) {
+        REQUIRE(value->front()["key"].toLongLong() == 3);
+    }
+}
+
+TEST_CASE("Result copy move swap and clear preserve complete state", "[phase5][result]")
+{
+    orm::Result original;
+    original.setColumnNames(std::vector<std::string>{"key"});
+    original.emplace_back().insert("key", 8);
+    original.setQueryState(orm::QueryExecuting);
+    original.setError("message");
+    original.setInsertId(42);
+    original.setAffectedRows(2);
+    const auto check = [](const orm::Result &result) {
+        REQUIRE(result.queryState() == orm::QueryExecuting);
+        REQUIRE(result.errorMessage() == "message");
+        REQUIRE(result.insertId() == 42);
+        REQUIRE(result.affectedRows() == 2);
+        REQUIRE(result.columnName(0) == "key");
+    };
+    original = original;
+    orm::Result copy(original), assigned;
+    assigned = original;
+    check(copy);
+    check(assigned);
+    copy.front().insert("key", 10);
+    REQUIRE(original.front()["key"].toLongLong() == 8);
+    assigned = std::move(copy);
+    check(assigned);
+    REQUIRE(copy.empty());
+    REQUIRE(copy.queryState() == orm::UndefinedQuery);
+    REQUIRE_FALSE(copy.hasError());
+    REQUIRE(copy.insertId() == 0);
+    REQUIRE(copy.affectedRows() == 0);
+    REQUIRE(copy.columnsSize() == 0);
+    assigned.swap(copy);
+    check(copy);
+    REQUIRE(copy.front()["key"].toLongLong() == 10);
+    copy.clear();
+    REQUIRE(copy.empty());
+    check(copy);
+}
+
+TEST_CASE("Result resize attaches shared names and const reads preserve explicit row overrides", "[phase5][result]")
+{
+    auto names = std::make_shared<std::vector<std::string>>();
+    orm::ResultRow detached;
+    {
+        orm::Result result;
+        result.setColumnNames(names);
+        result.resize(1);
+        result.front().insert_or_assign(0, 4);
+        result.resize(2, result.front());
+        result.emplace_back().insert_or_assign(0, 4);
+        names->push_back("id");
+        for (const auto &row : result) REQUIRE(row["id"].toLongLong() == 4);
+        detached = result.back();
+        orm::ResultRow replacement;
+        replacement.insert("local", 9);
+        result.front().swap(replacement);
+        const auto &view = std::as_const(result);
+        REQUIRE(view.at(0)["local"].toLongLong() == 9);
+        REQUIRE(view[0]["local"].toLongLong() == 9);
+        REQUIRE(view.toString() == R"([{"local":9},{"id":4},{"id":4}])");
+        REQUIRE(view.toIndentedString().find("local") != std::string::npos);
+        REQUIRE(replacement["id"].toLongLong() == 4);
+    }
+    names->front() = "renamed";
+    names.reset();
+    REQUIRE(detached["renamed"].toLongLong() == 4);
+    detached = detached;
+    auto other = detached;
+    other.insert("new", 5);
+    REQUIRE(detached.value("new", 13).toLongLong() == 13);
+    detached.insert("new", 6);
+    REQUIRE(detached.at(1).toLongLong() == 6);
+    REQUIRE(other.at(1).toLongLong() == 5);
+}
+
+TEST_CASE("ResultRow named insertion cannot erase an unnamed cell", "[phase5][result]")
+{
+    orm::ResultRow row;
+    row.insert_or_assign(0, 17);
+    REQUIRE_THROWS_AS(row.insert("new", 1), std::invalid_argument);
+    REQUIRE(row.at(0).toLongLong() == 17);
+    REQUIRE(row["new"].typeName().empty());
+    REQUIRE_THROWS_AS(row.toString(), std::out_of_range);
+}
+
 TEST_CASE("Result has deterministic initial metadata across vector constructors", "[phase5][result][state]")
 {
     orm::Result empty;

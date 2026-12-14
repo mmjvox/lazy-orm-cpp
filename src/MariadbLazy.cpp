@@ -17,7 +17,6 @@ MariadbLazy::MariadbLazy(const AbstractLazy &abstractLaz)
 void MariadbLazy::operator=(const AbstractLazy &abstractLaz)
 {
     copyStateFrom(abstractLaz);
-    mFilter = abstractLaz.getFilter();
 }
 
 void MariadbLazy::operator=(const MariadbLazy &other)

@@ -14,7 +14,6 @@ LazyOrm::LazyOrm(const AbstractLazy &mariadbLazy)
 void LazyOrm::operator=(const AbstractLazy &abstractLaz)
 {
     copyStateFrom(abstractLaz);
-    mFilter = abstractLaz.getFilter();
 }
 
 void LazyOrm::operator=(const LazyOrm &other)

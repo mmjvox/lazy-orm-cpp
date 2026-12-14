@@ -4,6 +4,15 @@ namespace LazyOrm {
 
 Transaction::Transaction(){}
 
+Transaction &Transaction::operator=(const Transaction &other)
+{
+    if (this != &other) {
+        auto queries = other.mQueries;
+        mQueries.swap(queries);
+    }
+    return *this;
+}
+
 Transaction::Transaction(const std::initializer_list<LazyOrm> queries)
 {
     for(const auto &query : queries)

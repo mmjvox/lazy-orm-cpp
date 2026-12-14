@@ -13,7 +13,7 @@ enum Joins{
     Joins
 };
 
-enum JoinRole{
+enum JoinRole : unsigned int {
     LeftJoin,
     RightJoin,
     InnerJoin,

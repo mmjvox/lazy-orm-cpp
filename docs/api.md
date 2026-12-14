@@ -410,6 +410,24 @@ The query builder only generates SQL; it does not execute it. The regular
 const reference owned by the builder. Subscript overloads return mutable
 references to builder-owned state and must not outlive the builder.
 
+Changing the query type keeps the table, properties, batch, keys, counts and
+filters. Assign a default builder for a fresh query. Copying a builder copies
+its condition trees and parameter values. Assignment replaces them atomically
+with respect to allocation failure. Self-assignment preserves references.
+Reacquire property references after assignment. Adding other map keys preserves
+existing property references. Vector growth can invalidate element references,
+including nested conditions. Keep the owning filter copy alive when taking
+references from `whereFilter()` or `havingFilter()`.
+
+Invalid composition and unsupported query types or dialects return empty SQL.
+Generic `LazyOrm` also returns empty SQL through the no-argument virtual method
+on `AbstractLazy`. Generation leaves inputs intact. Allocation failures can
+throw. A single property and its shorthand flag change together. Replacing a
+batch or transaction stages the whole collection. Incremental multi-item
+setters and filter appends provide the basic guarantee and may retain earlier
+items after an exception. Mutable access through `operator[]` takes effect
+before any subsequent assignment through the returned reference.
+
 **Example:**
 ```cpp
 std::string sql = lazy->queryString();
@@ -553,7 +571,7 @@ LazyOrm::LazyOrm lazyOrm(mariaLazy);
 #### DBMS_TYPE
 
 ```cpp
-enum DBMS_TYPE {
+enum DBMS_TYPE : unsigned int {
     Postgres = 0,
     MariaDB,
     Sqlite3
@@ -618,6 +636,9 @@ parameterized path, even though the regular substitution path accepts `$N`.
 Placeholder-like text in literals, quoted identifiers, and comments is ignored
 according to the backend's scanner rules. Malformed placeholder tokens, missing
 values, and extra values return an empty result.
+SQLite `?NNN` slots are rejected on both paths. An unknown scanner dialect,
+blank SQL or an unterminated quoted token makes `RawQuery::scan().valid` false.
+Unclosed block comments are rejected except on SQLite, which permits EOF.
 
 ```cpp
 LazyOrm::PostgreLazy raw;
@@ -1149,6 +1170,22 @@ helpers retain the original string if numeric parsing fails. `alterStringToNumbe
 requires a complete number (surrounding whitespace is accepted), while
 `alterStringToBestMatchType()` also retains its precision-preservation check.
 
+Integer getters reject nonfinite and out-of-range values and truncate valid
+floating inputs toward zero. Negative values cannot wrap into unsigned results.
+Numeric string getters check the parsed value against the original spelling,
+so even some valid numeric spellings return zero. Allocation failures propagate.
+Integer text retains all digits. Floating text retains the legacy six decimal
+places before trimming fixed-point zeros, or six places in scientific notation.
+
+`toBool()` uses positivity for numbers, nonemptiness for strings, blobs and
+lists, and false for monostate. Scalar equality overloads use the corresponding
+conversion, including zero on failed numeric conversion. String literals use
+text comparison. For exact type checks use `typeName()` or inspect the variant.
+`DbVariant{}` has an empty type name and empty `toString()`, while `"NULL"`
+is a string. Both render as `NULL` with `setQuote()` under the legacy sentinel
+rules. Blob bytes never select these sentinels or raw markers. Use bound
+parameters to preserve binary data. `DbList{}` stores an empty list.
+
 **Example:**
 ```cpp
 LazyOrm::DbVariant v = "123";
@@ -1242,7 +1279,7 @@ are separate from `AbstractLazy` and do not provide `buildParameterized()`.
 ```cpp
 enum Primary { Primary };
 enum Joins { Joins };
-enum JoinRole { LeftJoin, RightJoin, InnerJoin, FullJoin, CrossJoin };
+enum JoinRole : unsigned int { LeftJoin, RightJoin, InnerJoin, FullJoin, CrossJoin };
 
 struct Joined
 {
@@ -1436,7 +1473,7 @@ std::string sql = transaction.queryString();
 ### `LazyTransaction` dispatch
 
 ```cpp
-enum DBMS_TYPE { Postgres = 0, MariaDB, Sqlite3 };
+enum DBMS_TYPE : unsigned int { Postgres = 0, MariaDB, Sqlite3 };
 std::string queryString(const DBMS_TYPE &dbms) const;
 std::string queryStringWithoutBegining(const DBMS_TYPE &dbms) const;
 std::string query_with_trim_consecutive_spaces(const DBMS_TYPE &dbms) const;
@@ -1529,6 +1566,12 @@ assignment commits rows and metadata together after copying succeeds. Moving a
 result transfers its state and resets the source to the default state; self-move
 assignment preserves the object.
 
+The initial result schema is empty. Copy construction and assignment copy
+rows, state, message, affected count and insert ID, sharing the schema.
+`swap(Result&)` exchanges all these fields. A move may allocate a default
+schema for the source before transferring state. If that fails both results
+remain unchanged. `setQueryState()` stores the supplied enum without validation.
+
 ```cpp
 LazyOrm::Result result;
 result.setQueryState(LazyOrm::QueryExecuting);
@@ -1562,6 +1605,13 @@ self-describing inserted rows. Column-name vectors can intentionally be shared
 between results, rows, and callers; externally mutating one changes that shared
 schema. Row values themselves are copied independently.
 
+An explicitly supplied empty vector is also shared. `resize()` attaches the
+schema to new rows. Assigning or swapping a row directly through a reference
+replaces that row's own schema. Const access and serialization preserve it.
+Call `setColumnNames()` to reattach a common schema. Mutations through a base
+`std::vector` reference bypass result-specific operations. Row references
+follow vector invalidation rules. `Result::operator[]` requires a valid index.
+
 **Example:**
 ```cpp
 result.setAffectedRows(1);
@@ -1578,6 +1628,11 @@ std::cout << "Insert ID: " << result.insertId() << std::endl;
 std::string toString() const;
 std::string toIndentedString() const;
 ```
+
+These diagnostic strings follow unordered cell iteration order. Monostate
+renders as `null` and the string `"NULL"` retains its quotes. The format does
+not provide general JSON escaping. A cell outside the schema throws
+`std::out_of_range` during serialization. Supply names for all numeric keys.
 
 **Example:**
 ```cpp
@@ -1649,7 +1704,13 @@ DbVariant secondCol = row.value(1);
 void insert(const std::string key, const DbVariant dbVariant);
 ```
 
-Inserting an existing column name replaces its cell. A failed new-column
+Inserting an existing column name replaces its cell. Duplicate names resolve
+to the first index. A new name that would overwrite an unnamed numeric cell
+throws `std::invalid_argument`. Row copy assignment stages both cells and
+schema. Row moves and `swap(ResultRow&)` are nonthrowing. A moved-from row
+still shares its schema. Adding a name can invalidate references into the
+shared name vector and exposes the new name to all sharing rows. Other rows
+receive no new cells. A failed new-column
 allocation leaves the cell and shared name list unchanged. `setColumnNamesPtr()`
 rejects null with `std::invalid_argument` before modifying metadata. Rows keep
 shared ownership of their schema after their result is destroyed, and moved-from
@@ -1678,7 +1739,7 @@ std::string toIndentedString() const;
 ### Query
 
 ```cpp
-enum Query {
+enum Query : int {
     UNDEFINED = -1,
     INIT = 0,
     INSERT = 10,
@@ -1699,7 +1760,7 @@ enum Query {
 ### Filters
 
 ```cpp
-enum Filters {
+enum Filters : int {
     None = -10,
     ORDERBY = 1,
     ORDERBY_DESC,

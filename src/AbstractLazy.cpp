@@ -18,33 +18,37 @@ AbstractLazy &AbstractLazy::operator=(const AbstractLazy &other)
 {
     if (this != &other) {
         copyStateFrom(other);
-        getCurrentFilters() = other.getFilter();
     }
     return *this;
 }
 
 void AbstractLazy::copyStateFrom(const AbstractLazy &other)
 {
-  mQueryType = other.mQueryType;
-  mTabeName = other.mTabeName;
-  mProperties = other.mProperties;
-  mShorthandKeys = other.mShorthandKeys;
-  mBatchProperties = other.mBatchProperties;
-  mPrimaryKey = other.mPrimaryKey;
-  mUniqueKeys = other.mUniqueKeys;
-  mCounts = other.mCounts;
-  // WhereFilter::operator= appends instead of replacing (existing public
-  // behavior used when building filters). Copy-construct the nested filter
-  // vectors and swap them in, so assignment faithfully replaces any previous
-  // filter state instead of merging into it.
-  mWhereFilter.mNestedDbVariant = other.mWhereFilter.mNestedDbVariant;
-  std::vector<WhereFilter> whereFilters(other.mWhereFilter.mNestedWhereFilters.begin(),
-                                        other.mWhereFilter.mNestedWhereFilters.end());
-  mWhereFilter.mNestedWhereFilters.swap(whereFilters);
-  mHavingFilter.mNestedDbVariant = other.mHavingFilter.mNestedDbVariant;
-  std::vector<WhereFilter> havingFilters(other.mHavingFilter.mNestedWhereFilters.begin(),
-                                         other.mHavingFilter.mNestedWhereFilters.end());
-  mHavingFilter.mNestedWhereFilters.swap(havingFilters);
+    if (this == &other) return;
+    auto table = other.mTabeName;
+    auto properties = other.mProperties;
+    auto shorthand = other.mShorthandKeys;
+    auto batches = other.mBatchProperties;
+    auto primary = other.mPrimaryKey;
+    auto unique = other.mUniqueKeys;
+    auto counts = other.mCounts;
+    auto where = other.mWhereFilter;
+    auto having = other.mHavingFilter;
+    // Filter assignment stages its own copies. Only nonthrowing swaps follow.
+    getCurrentFilters() = other.getFilter();
+    mQueryType = other.mQueryType;
+    mTabeName.swap(table);
+    mProperties.swap(properties);
+    mShorthandKeys.swap(shorthand);
+    mBatchProperties.swap(batches);
+    mPrimaryKey.swap(primary);
+    mUniqueKeys.swap(unique);
+    mCounts.swap(counts);
+    // Direct WhereFilter assignment appends, so replace both trees by swap.
+    mWhereFilter.mNestedDbVariant.swap(where.mNestedDbVariant);
+    mWhereFilter.mNestedWhereFilters.swap(where.mNestedWhereFilters);
+    mHavingFilter.mNestedDbVariant.swap(having.mNestedDbVariant);
+    mHavingFilter.mNestedWhereFilters.swap(having.mNestedWhereFilters);
 }
 
 void AbstractLazy::setTabeName(const std::string &name)
@@ -54,6 +58,8 @@ void AbstractLazy::setTabeName(const std::string &name)
 
 bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
 {
+    if (dialect != ParameterDialect::MariaDB && dialect != ParameterDialect::PostgreSQL &&
+        dialect != ParameterDialect::SQLite) return false;
     const bool readsWhere = mQueryType == SELECT || mQueryType == SELECT_DISTINCT ||
         mQueryType == UPDATE || mQueryType == DELETE || mQueryType == COUNT ||
         mQueryType == CONTAINS || mQueryType == BULK_UPDATE;
@@ -115,8 +121,10 @@ bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
 
 DbVariant &AbstractLazy::operator[](const std::string &key)
 {
-    mShorthandKeys.erase(key);
-    return mProperties[key];
+    const DbVariant name(key);
+    auto &value = mProperties[name];
+    mShorthandKeys.erase(name);
+    return value;
 }
 
 void AbstractLazy::setUniqueKeys(const std::initializer_list<std::string> &uniqueKeys)
@@ -330,6 +338,7 @@ std::string fnv1aHex8(const std::string &input)
         hash *= 1099511628211ULL;
     }
     std::ostringstream oss;
+    oss.exceptions(std::ios::badbit | std::ios::failbit);
     oss << std::hex << std::setw(8) << std::setfill('0')
         << static_cast<std::uint32_t>(hash ^ (hash >> 32));
     return oss.str();
@@ -813,7 +822,7 @@ std::string bulkUpdateCondition(const std::vector<DbVariant> &container, const s
     }
 
     if(container.size()==2){
-        const bool isNull = container[1].typeName().empty() || container[1].toLowerString()=="null";
+        const bool isNull = FilterSql::nullOperand(container[1]);
         return bulkUpdateIdentifier(container[0], alias, quote) +
             (isNull ? " IS NULL" : " = " + FilterSql::value(container[1]));
     }
@@ -933,6 +942,7 @@ std::string AbstractLazy::raw_query() const {
             return {};
         }
         std::ostringstream oss;
+        oss.exceptions(std::ios::badbit | std::ios::failbit);
         size_t last = 0;
         for (const auto &token : scanResult.tokens) {
             oss << mTabeName.substr(last, token.position - last);
@@ -947,6 +957,7 @@ std::string AbstractLazy::raw_query() const {
         return {};
     }
     std::ostringstream oss;
+    oss.exceptions(std::ios::badbit | std::ios::failbit);
     size_t last = 0;
     size_t index = 0;
     for (const auto &token : scanResult.tokens) {
@@ -1009,11 +1020,12 @@ std::string AbstractLazy::queryString() const
   return {};
 }
 
-void AbstractLazy::setProperty(const std::string key, const DbVariant value)
+void AbstractLazy::setProperty(const std::string key, DbVariant value)
 {
-    if(!appendPropAsCount(key)){
-        mProperties[key]=value;
-        mShorthandKeys.erase(key);
+    const DbVariant name(key);
+    if(!appendPropAsCount(name)){
+        mProperties.insert_or_assign(name, std::move(value));
+        mShorthandKeys.erase(name);
     }
 }
 
@@ -1021,18 +1033,21 @@ void AbstractLazy::setProperties(const std::vector<std::string> &keys)
 {
     for(const auto &key : keys)
     {
-        if(!appendPropAsCount(key)){
-            mProperties[key]="";
-            mShorthandKeys.insert(key);
-        }
+        *this << key;
     }
 }
 
 AbstractLazy & AbstractLazy::operator<<(const std::string &key)
 {
-    if(!appendPropAsCount(key)){
-        mProperties[key]="";
-        mShorthandKeys.insert(key);
+    const DbVariant name(key);
+    if(!appendPropAsCount(name)){
+        const auto [entry, added] = mShorthandKeys.insert(name);
+        try {
+            mProperties.insert_or_assign(name, DbVariant(""));
+        } catch (...) {
+            if (added) mShorthandKeys.erase(entry);
+            throw;
+        }
     }
     return *this;
 }
@@ -1041,27 +1056,24 @@ void AbstractLazy::setProperties(const std::initializer_list<std::pair<DbVariant
 {
   for(const auto &item : items)
     {
-        if(!appendPropAsCount(item.first)){
-            mProperties[item.first] = item.second;
-            mShorthandKeys.erase(item.first);
-        }
+        *this << item;
     }
 }
 
 void AbstractLazy::setProperties(const std::initializer_list<std::map<DbVariant, DbVariant> > list)
 {
-  mBatchProperties = list;
+  decltype(mBatchProperties)(list).swap(mBatchProperties);
 }
 
 void AbstractLazy::setProperties(const std::list<std::map<DbVariant, DbVariant> > &list)
 {
-  mBatchProperties = list;
+  decltype(mBatchProperties)(list).swap(mBatchProperties);
 }
 
 AbstractLazy &AbstractLazy::operator<<(const std::pair<DbVariant, DbVariant> &key_value)
 {
     if(!appendPropAsCount(key_value.first)){
-        mProperties[key_value.first] = key_value.second;
+        mProperties.insert_or_assign(key_value.first, DbVariant(key_value.second));
         mShorthandKeys.erase(key_value.first);
     }
 

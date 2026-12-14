@@ -7,12 +7,16 @@ JoinMariadb::JoinMariadb() {}
 
 std::string JoinMariadb::propertiesToJoinedString(const LazyOrm &lazyOrm) const
 {
-    const auto tableName = SqlComposition::mariaIdentifier(lazyOrm.tabeName()) + ".";
+    const auto table = SqlComposition::mariaIdentifier(lazyOrm.tabeName());
+    if (table.empty() || DbVariant(lazyOrm.tabeName()).trim().empty()) return {};
+    const auto tableName = table + ".";
     std::vector<std::string> keys;
     for(const auto &[key, value] : lazyOrm.properties())
     {
         const auto text = key.toString();
+        if (key.trim().empty()) return {};
         if (text.starts_with("[func]") || text.starts_with("[no']") || text.starts_with("[no`]")) {
+            if (DbVariant(key.toCleanString()).trim().empty()) return {};
             keys.push_back(key.setBackTick());
         } else if (text.find(" as ") != std::string::npos || text.find(" -> ") != std::string::npos) {
             keys.push_back(tableName + key.setBackTick());
@@ -79,7 +83,8 @@ std::string JoinMariadb::makeCondition(const Joined &j) const
 {
     const auto primaryTable = SqlComposition::mariaIdentifier(primaryOne().tabeName());
     const auto joinedTable = SqlComposition::mariaIdentifier(j.joinedOne.tabeName());
-    if (SqlComposition::mariaIdentifier(j.primaryColumn).empty() ||
+    if (primaryTable.empty() || DbVariant(primaryOne().tabeName()).trim().empty() ||
+        SqlComposition::mariaIdentifier(j.primaryColumn).empty() ||
         SqlComposition::mariaIdentifier(j.joinedColumn).empty() ||
         j.primaryColumn == "*" || j.joinedColumn == "*") {
         return {};

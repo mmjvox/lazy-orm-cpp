@@ -742,6 +742,11 @@ std::cout << lazyOrm.queryString(LazyOrm::LazyOrm::MariaDB) << std::endl;
 
 ### Raw Query Contract
 
+Check `queryString().empty()` or `buildParameterized().sql.empty()` for
+generation failure. Correcting the input and rendering again uses the current
+builder state. Switching query type alone retains properties, including raw
+parameters. Assign a fresh builder before composing an unrelated query.
+
 #### Property and Parameter Resolution
 
 Parameters are supplied through the property map, in one of two forms:
@@ -795,6 +800,7 @@ text:
     PostgreSQL JSONB operators, not placeholders.
   - **MariaDB and SQLite**: accept positional `?` placeholders or numbered
     `$N` placeholders, but not mixed together in the same query.
+    SQLite `?NNN` slots are unsupported in both rendering modes.
 - **Numbered `$N` validation**: Every index from `1` through `N` (where `N` is
   the supplied parameter count) must appear at least once. Repeated
   (`$1, $1, $2`) and out-of-order (`$2, $1`) references are valid, while gaps

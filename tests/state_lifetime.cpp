@@ -5,6 +5,7 @@
 #include "TransactionSqlite.h"
 #include "JoinMariadb.h"
 #include "DbList.h"
+#include "RawQueryHelper.h"
 #include <catch2/catch_all.hpp>
 #include <memory>
 #include <type_traits>
@@ -13,6 +14,116 @@
 #include <limits>
 
 namespace orm = LazyOrm;
+
+TEST_CASE("DbVariant preserves integer digits and scientific exponents", "[phase5][conversion]")
+{
+    const auto maximum = std::numeric_limits<unsigned long long>::max();
+    REQUIRE(orm::DbVariant(maximum).toString() == std::to_string(maximum));
+    REQUIRE(orm::DbVariant(maximum).toLongLong() == 0);
+    REQUIRE(orm::DbVariant(std::to_string(maximum)).toULongLong() == maximum);
+    REQUIRE(orm::DbVariant(std::to_string(maximum) + "0").toULongLong() == 0);
+    REQUIRE(orm::DbVariant("-1").toULongLong() == 0);
+    REQUIRE(orm::DbVariant(10000001LL).setQuote() == "'10000001'");
+    REQUIRE(orm::DbVariant(1e10L).toString() == "1.000000e+10");
+    REQUIRE(orm::DbVariant(1e-10L).toString() == "1.000000e-10");
+    REQUIRE(orm::DbVariant(std::numeric_limits<long double>::max()).toString().find('e') != std::string::npos);
+    orm::DbVariant text = "NULL";
+    REQUIRE_FALSE(text.isMonostate());
+    REQUIRE(text == "NULL");
+    REQUIRE_FALSE(text == "other");
+    REQUIRE(text.startsWith("Nu", false));
+    REQUIRE_FALSE(text.startsWith("Nu"));
+    REQUIRE_FALSE(orm::DbVariant(-1).toBool());
+    REQUIRE(orm::DbVariant("false").toBool());
+}
+
+TEST_CASE("Empty lists typed NULL and sentinel shaped blobs retain distinct types", "[phase5][conversion]")
+{
+    orm::DbList empty;
+    REQUIRE(empty.isList());
+    REQUIRE(empty.toList().empty());
+    REQUIRE_FALSE(empty.toBool());
+    const auto blob = orm::DbVariant("NULL").toBlob();
+    orm::DbVariant values = orm::DbList{1, std::monostate{}, "NULL", blob};
+    auto saved = values.toList();
+    REQUIRE(values.toString() == "[no'](1,NULL,NULL,'NULL')");
+    values.set(42);
+    REQUIRE(saved.at(1).typeName().empty());
+    REQUIRE(saved.at(2).typeName() == "string");
+    REQUIRE(saved.at(3).isBlob());
+    REQUIRE(saved.at(3).toBlob() == blob);
+    REQUIRE_THROWS_AS(saved.at(4), std::out_of_range);
+    REQUIRE(orm::DbList({1, std::monostate{}, 3}).toString() == "[no'](1,NULL,3)");
+    orm::LazyOrm query;
+    query[orm::RAW_QUERY] = "SELECT ?, ?, ?;";
+    query["a"] = std::monostate{};
+    query["b"] = "NULL";
+    query["c"] = blob;
+    REQUIRE(query.queryString(orm::LazyOrm::MariaDB) == "SELECT NULL, NULL, 'NULL';");
+    const auto bound = query.buildParameterized(orm::LazyOrm::MariaDB);
+    REQUIRE(bound.params.size() == 3);
+    REQUIRE(bound.params[0].typeName().empty());
+    REQUIRE(bound.params[1].typeName() == "string");
+    REQUIRE(bound.params[2].isBlob());
+    query = orm::LazyOrm{};
+    query[orm::SELECT] = "t";
+    query << "id";
+    query[orm::WHERE] = {{"data", blob}};
+    for (auto dialect : {orm::LazyOrm::MariaDB, orm::LazyOrm::Postgres, orm::LazyOrm::Sqlite3}) {
+        REQUIRE(query.queryString(dialect).find(" = 'NULL'") != std::string::npos);
+        REQUIRE(query.buildParameterized(dialect).params.at(0).toBlob() == blob);
+    }
+}
+
+TEST_CASE("Raw contracts and generic dispatch reject unsupported input", "[phase5][raw]")
+{
+    namespace raw = LazyOrm::RawQuery;
+    orm::MariadbLazy unsupported("items", static_cast<orm::Query>(999));
+    REQUIRE(unsupported.queryString().empty());
+    REQUIRE(unsupported.buildParameterized().sql.empty());
+    unsupported[static_cast<orm::Filters>(999)] = 8;
+    REQUIRE(unsupported.getFilter().reservedFilter() == orm::None);
+    REQUIRE(unsupported.getFilter().limitConditions().empty());
+    REQUIRE(orm::LazyTransaction{}.queryString(static_cast<orm::LazyTransaction::DBMS_TYPE>(999)).empty());
+    REQUIRE_FALSE(raw::scan("SELECT 1", static_cast<raw::Dialect>(99)).valid);
+    const auto scan = raw::scan("SELECT $1", raw::Dialect::PostgreSQL);
+    REQUIRE_FALSE(raw::numberedContractSatisfied(scan, std::numeric_limits<size_t>::max()));
+    orm::LazyOrm query;
+    const orm::AbstractLazy &base = query;
+    REQUIRE(query.queryString(static_cast<orm::LazyOrm::DBMS_TYPE>(999)).empty());
+    for (auto type : {orm::RAW_QUERY, orm::CONTAINS, orm::COUNT}) {
+        query[type] = type == orm::RAW_QUERY ? "SELECT 1" : "items";
+        REQUIRE(base.queryString().empty());
+        REQUIRE(base.query_with_trim_consecutive_spaces().empty());
+        REQUIRE_FALSE(query.queryString(orm::LazyOrm::Postgres).empty());
+    }
+    query[orm::RAW_QUERY] = "SELECT ?2";
+    query["x"] = 7;
+    REQUIRE(query.queryString(orm::LazyOrm::Sqlite3).empty());
+    REQUIRE(query.buildParameterized(orm::LazyOrm::Sqlite3).sql.empty());
+    query.setTabeName("SELECT ?");
+    REQUIRE(query.queryString(orm::LazyOrm::Sqlite3) == "SELECT '7'");
+}
+
+TEST_CASE("JOIN helpers reject missing tables and partial projections", "[phase5][join]")
+{
+    orm::JoinMariadb join;
+    orm::LazyOrm child;
+    child << "id";
+    REQUIRE(join.propertiesToJoinedString(child).empty());
+    child[orm::SELECT] = "b";
+    orm::Joined joined(orm::LeftJoin, child, "a_id", "id");
+    REQUIRE(join.joinedToString(joined).empty());
+    join[orm::Primary][orm::SELECT] = "a";
+    REQUIRE(join.joinedToString(joined) == "LEFT JOIN `b` ON `a`.`id` = `b`.`a_id`");
+    for (const auto key : {"", " ", "[func]", "[no']"}) {
+        auto bad = child;
+        bad << key;
+        join[orm::Joins] = {{orm::LeftJoin, bad, "a_id", "id"}};
+        REQUIRE(join.propertiesToJoinedString(bad).empty());
+        REQUIRE(join.queryString().empty());
+    }
+}
 
 template<class Query>
 void requireFailure(const Query &query)

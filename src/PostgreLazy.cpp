@@ -27,7 +27,6 @@ PostgreLazy::PostgreLazy(const AbstractLazy &abstractLaz)
 void PostgreLazy::operator=(const AbstractLazy &abstractLaz)
 {
     copyStateFrom(abstractLaz);
-    mFilter = abstractLaz.getFilter();
 }
 
 void PostgreLazy::operator=(const PostgreLazy &other)

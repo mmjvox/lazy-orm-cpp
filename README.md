@@ -75,6 +75,11 @@ auto parameterized = query.buildParameterized();
 
 The legacy `queryString()` API remains available. Use `buildParameterized()` when passing values separately to a database client.
 
+Check for empty SQL to detect generation failure. A successful query may have no
+parameters. The returned SQL and parameters own their data. Changing the query
+type keeps previously configured properties and filters. Assign a fresh builder
+to reset them. See [state and lifetime rules](docs/api.md#query-generation).
+
 ---
 
 ## Installation
@@ -169,6 +174,7 @@ must detect failures and issue rollback as needed. An empty transaction generate
 its backend's BEGIN and COMMIT statements. `queryStringWithoutBegining()` returns
 only the contained statements. The legacy `query_with_trim_consecutive_spaces()`
 method is an alias for `queryString()` and preserves SQL whitespace.
+If any child fails generation, both transaction renderers return empty SQL.
 
 ### Complex WHERE
 

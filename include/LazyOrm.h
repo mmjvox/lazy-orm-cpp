@@ -21,7 +21,7 @@ private:
     }
 
 public:
-    enum DBMS_TYPE
+    enum DBMS_TYPE : unsigned int
     {
         Postgres=0,
         MariaDB,
@@ -46,6 +46,7 @@ public:
 
     // AbstractLazy interface
 protected:
+    std::string queryString() const override { return {}; }
     std::string insert_query() const override;
     std::string select_query() const override;
     std::string update_query() const override;

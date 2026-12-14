@@ -18,7 +18,7 @@
 
 namespace LazyOrm {
 
-enum Query
+enum Query : int
 {
     UNDEFINED = -1,
     INIT      = 0,

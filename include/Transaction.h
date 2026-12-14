@@ -15,6 +15,7 @@ protected:
 
 public:
     Transaction();
+    Transaction &operator=(const Transaction &other);
     virtual ~Transaction() = default;
     Transaction(const std::initializer_list<LazyOrm> queries);
     void append(const LazyOrm query);

@@ -18,7 +18,6 @@ SqliteLazy::SqliteLazy(const AbstractLazy &abstractLaz)
 void SqliteLazy::operator=(const AbstractLazy &abstractLaz)
 {
     copyStateFrom(abstractLaz);
-    mFilter = abstractLaz.getFilter();
 }
 
 void SqliteLazy::operator=(const SqliteLazy &other)

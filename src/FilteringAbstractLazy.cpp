@@ -109,13 +109,23 @@ FilteringAbstractLazy::FilteringAbstractLazy()
 {
 }
 
+FilteringAbstractLazy &FilteringAbstractLazy::operator=(const FilteringAbstractLazy &other)
+{
+    copyStateFrom(other);
+    return *this;
+}
+
 void FilteringAbstractLazy::copyStateFrom(const FilteringAbstractLazy &other)
 {
+    if (this == &other) return;
+    auto limit = other.mLimitConditions;
+    auto order = other.mOrderConditions;
+    auto group = other.mGroupConditions;
     mReservedFilter = other.mReservedFilter;
     mOrderByType = other.mOrderByType;
-    mLimitConditions = other.mLimitConditions;
-    mOrderConditions = other.mOrderConditions;
-    mGroupConditions = other.mGroupConditions;
+    mLimitConditions = std::move(limit);
+    mOrderConditions = std::move(order);
+    mGroupConditions = std::move(group);
 }
 
 void FilteringAbstractLazy::setFilterForReserved(const FilterVariant &variant)
@@ -168,8 +178,8 @@ void FilteringAbstractLazy::setFilter(const Filters &filter, std::initializer_li
     case Filters::ORDERBY:
     case Filters::ORDERBY_DESC:
     case Filters::ORDERBY_ASC:{
-            mOrderByType = filter;
             setOrderConditions(filterVariantList);
+            mOrderByType = filter;
         }
         break;
     case Filters::GROUPBY:
@@ -187,16 +197,16 @@ void FilteringAbstractLazy::setFilter(const Filters &filter, FilterVariant filte
 {
     switch (filter) {
     case Filters::LIMIT:
-        mLimitConditions=filterVariant;
+        mLimitConditions = std::move(filterVariant);
         break;
     case Filters::ORDERBY:
     case Filters::ORDERBY_DESC:
     case Filters::ORDERBY_ASC:
         mOrderByType = filter;
-        mOrderConditions=filterVariant;
+        mOrderConditions = std::move(filterVariant);
         break;
     case Filters::GROUPBY:
-        mGroupConditions=filterVariant;
+        mGroupConditions = std::move(filterVariant);
         break;
     default:
         break;
@@ -225,10 +235,10 @@ void FilteringAbstractLazy::appendFilter(const Filters &filter, DbVariant &dbVar
     case ORDERBY:
     case ORDERBY_DESC:
     case ORDERBY_ASC:
+        mOrderConditions.append(dbVariant);
         if (filter != ORDERBY) {
             mOrderByType = filter;
         }
-        mOrderConditions.append(dbVariant);
         break;
     case LIMIT:
         mLimitConditions.append(dbVariant);

@@ -59,7 +59,8 @@ size_t skipLineComment(const std::string &sql, size_t start)
 ScanResult scan(const std::string &sql, Dialect dialect)
 {
     ScanResult result;
-    if (sql.find_first_not_of(" \t\r\n\f\v") == std::string::npos) {
+    if ((dialect != Dialect::PostgreSQL && dialect != Dialect::MariaDB && dialect != Dialect::SQLite) ||
+        sql.find_first_not_of(" \t\r\n\f\v") == std::string::npos) {
         result.valid = false;
         return result;
     }
@@ -171,6 +172,10 @@ ScanResult scan(const std::string &sql, Dialect dialect)
         }
 
         if (c == '?') {
+            if (dialect == Dialect::SQLite && i + 1 < size && std::isdigit(static_cast<unsigned char>(sql[i + 1]))) {
+                result.valid = false; // ?NNN is a numbered SQLite slot, not an anonymous parameter.
+                break;
+            }
             if (dialect != Dialect::PostgreSQL) {
                 result.tokens.push_back({i, 1, false, 0});
             }
@@ -266,7 +271,7 @@ std::vector<ResolvedParameter> resolveParameters(const std::map<DbVariant, DbVar
 
 bool numberedContractSatisfied(const ScanResult &scanResult, size_t parameterCount)
 {
-    if (!scanResult.valid) {
+    if (!scanResult.valid || parameterCount > scanResult.tokens.size()) {
         return false;
     }
     std::vector<bool> seen(parameterCount, false);

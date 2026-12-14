@@ -22,7 +22,7 @@ std::string WhereFilterPostgre::string_join(const std::string &delimiter, const 
     }
 
     if(container.size()==2){
-        const bool isNull = container[1].typeName().empty() || container[1].toLowerString()=="null";
+        const bool isNull = FilterSql::nullOperand(container[1]);
         return container[0].setDoubleQuote() + (isNull ? " IS NULL" : " = " + container[1].setQuote());
     }
 

@@ -181,7 +181,7 @@ std::string WhereFilter::string_join(const std::string &delimiter, const std::ve
     }
 
     if(container.size()==2){
-        const bool isNull = container[1].typeName().empty() || container[1].toLowerString()=="null";
+        const bool isNull = FilterSql::nullOperand(container[1]);
         return container[0].setBackTick() + (isNull ? " IS NULL" : " = " + container[1].setQuote());
     }
 

@@ -51,6 +51,7 @@ protected:
 
 public:
     FilteringAbstractLazy();
+    FilteringAbstractLazy &operator=(const FilteringAbstractLazy &other);
     virtual ~FilteringAbstractLazy() = default;
     void setFilterForReserved(const LazyOrm::FilterVariant &variant);
     void setFilterForReserved(const std::initializer_list<std::pair<LazyOrm::Filters,LazyOrm::FilterVariant>> &variantList);
