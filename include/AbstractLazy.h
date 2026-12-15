@@ -14,6 +14,9 @@
 #include <variant>
 #include <string>
 #include <initializer_list>
+#include <cstddef>
+#include <stdexcept>
+#include <type_traits>
 
 
 namespace LazyOrm {
@@ -157,8 +160,35 @@ public:
   DbVariant & operator[](const std::string &key);
 
   void setProperties(const std::vector<std::string> &keys);
+  // Two C strings also match the iterator-range constructor of list<map>.
+  // Prefer the key-only form without accepting nested rows as strings.
+  template<class T> requires std::is_same_v<T, const char *>
+  void setProperties(std::initializer_list<T> keys)
+  {
+      for (const auto key : keys) {
+          if (!key) throw std::invalid_argument("Null property key");
+          *this << key;
+      }
+  }
   AbstractLazy & operator<<(const std::string &key);
   void setProperties(const std::initializer_list<std::pair<DbVariant,DbVariant>> items);
+  // A homogeneous pair can also look like a map iterator range. Deduce the
+  // extent so only two-element entries participate, never flat keys or rows.
+  template<class T, std::size_t N>
+      requires (N == 2 && (std::is_same_v<T, const char *> ||
+                           std::is_same_v<T, std::string> || std::is_same_v<T, DbVariant>))
+  void setProperties(std::initializer_list<T[N]> items)
+  {
+      for (const auto &item : items) {
+          if constexpr (std::is_same_v<T, const char *>) {
+              if (!item[0]) throw std::invalid_argument("Null property key");
+              // An empty value initializer {} zero-initializes a pointer.
+              setProperty(item[0], item[1] ? DbVariant(item[1]) : DbVariant{});
+          } else {
+              *this << std::pair<DbVariant, DbVariant>{item[0], item[1]};
+          }
+      }
+  }
   AbstractLazy & operator<<(const std::pair<DbVariant,DbVariant> &key_value);
 
   void setProperties(const std::initializer_list<std::map<DbVariant, DbVariant> > list);

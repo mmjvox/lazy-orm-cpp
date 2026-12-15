@@ -1,6 +1,7 @@
 # Use Cases
 
-Practical examples and common use cases for LazyOrm-CPP.
+The snippets use `LazyOrm.h` and `<iostream>`. Include `DbList.h` for lists
+and the matching transaction header for transaction examples.
 
 ## CRUD Operations
 
@@ -168,7 +169,7 @@ lazyOrm << "name" << "email" << "age";
 lazyOrm[LazyOrm::ORDERBY] = {{"name", "age"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `age`,`email`,`name` FROM users ORDER BY `name`,`age`;
+// Output: SELECT `age`,`email`,`name` FROM users ORDER BY `name`,`age` ;
 ```
 
 #### SELECT with ORDER BY DESC
@@ -180,7 +181,7 @@ lazyOrm << "name" << "created_at";
 lazyOrm[LazyOrm::ORDERBY_DESC] = {{"created_at"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `created_at`,`name` FROM users ORDER BY `created_at` DESC;
+// Output: SELECT `created_at`,`name` FROM users ORDER BY `created_at` DESC ;
 ```
 
 #### SELECT with ORDER BY ASC
@@ -192,7 +193,7 @@ lazyOrm << "name" << "age";
 lazyOrm[LazyOrm::ORDERBY_ASC] = {{"age"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `age`,`name` FROM users ORDER BY `age` ASC;
+// Output: SELECT `age`,`name` FROM users ORDER BY `age` ASC ;
 ```
 
 #### SELECT with Mixed ORDER BY
@@ -204,7 +205,7 @@ lazyOrm << "name" << "age" << "created_at";
 lazyOrm[LazyOrm::ORDERBY] = {{"name", "age[DESC]", "created_at[ASC]"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `age`,`created_at`,`name` FROM users ORDER BY `name`,`age` DESC,`created_at` ASC;
+// Output: SELECT `age`,`created_at`,`name` FROM users ORDER BY `name`,`age` DESC,`created_at` ASC ;
 ```
 
 #### SELECT with LIMIT
@@ -228,7 +229,7 @@ lazyOrm << "name" << "email";
 lazyOrm[LazyOrm::LIMIT] = {{"10", "20"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `email`,`name` FROM users LIMIT 10 OFFSET 20;
+// Output: SELECT `email`,`name` FROM users LIMIT 10 OFFSET 20 ;
 ```
 
 #### SELECT with GROUP BY
@@ -240,7 +241,7 @@ lazyOrm << "department" << "COUNT(*)";
 lazyOrm[LazyOrm::GROUPBY] = {{"department"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department`;
+// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department` ;
 ```
 
 #### SELECT with HAVING
@@ -251,11 +252,11 @@ lazyOrm[LazyOrm::SELECT] = "users";
 lazyOrm << "department" << "COUNT(*)";
 lazyOrm[LazyOrm::GROUPBY] = {{"department"}};
 
-LazyOrm::HavingFilter having = {{"COUNT(*)", ">", "2"}};
+LazyOrm::HavingFilter having = {{"[func]COUNT(*)", ">", 2}};
 lazyOrm[LazyOrm::Having::HAVING] = having;
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department` HAVING ((`COUNT(*)` > '2')) ;
+// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department` HAVING (COUNT(*) > '2') ;
 ```
 
 #### SELECT DISTINCT
@@ -286,11 +287,10 @@ std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
 ```cpp
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::SELECT] = "users";
-lazyOrm << "name" << "email";
-lazyOrm[LazyOrm::COUNT_PROPS] = {"*", "COUNT(*) as total"};
+lazyOrm[LazyOrm::COUNT_PROPS] = {"*", "[DISTINCT]email"};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `email`,`name`,COUNT(*),COUNT(*) as total FROM users;
+// Output: SELECT COUNT(*),COUNT(DISTINCT `email`) FROM users;
 ```
 
 #### Complex SELECT with All Filters
@@ -362,12 +362,11 @@ lazyOrm["age"] = 6;
 lazyOrm["hair"] = "pink";
 
 lazyOrm[LazyOrm::WHERE] = {{"grade", "in", LazyOrm::DbList({1, 5, 7, 9})}};
-lazyOrm[LazyOrm::GROUPBY] = {{"group1", "group2"}};
 lazyOrm[LazyOrm::ORDERBY] = {{"num1", "num2"}};
-lazyOrm[LazyOrm::LIMIT] = "11,11";
+lazyOrm[LazyOrm::LIMIT] = 11;
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: UPDATE student SET `age`='6',`hair`='pink',`name`='anya' WHERE (`grade` in (1,5,7,9)) GROUP BY `group1`,`group2` ORDER BY `num1`,`num2` LIMIT 11,11 ;
+// Output: UPDATE student SET `age`='6',`hair`='pink',`name`='anya' WHERE (`grade` in (1,5,7,9)) ORDER BY `num1`,`num2` LIMIT 11 ;
 ```
 
 ### DELETE - Remove Records
@@ -403,12 +402,11 @@ std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::DELETE] = "student";
 lazyOrm[LazyOrm::WHERE] = {{"grade", "in", LazyOrm::DbList({1, 5, 7, 9})}};
-lazyOrm[LazyOrm::GROUPBY] = {{"group1", "group2"}};
 lazyOrm[LazyOrm::ORDERBY] = {{"num1", "num2"}};
-lazyOrm[LazyOrm::LIMIT] = "11,11";
+lazyOrm[LazyOrm::LIMIT] = 11;
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: DELETE FROM student WHERE (`grade` in (1,5,7,9)) GROUP BY `group1`,`group2` ORDER BY `num1`,`num2` LIMIT 11,11 ;
+// Output: DELETE FROM student WHERE (`grade` in (1,5,7,9)) ORDER BY `num1`,`num2` LIMIT 11 ;
 ```
 
 ## Bulk Operations
@@ -500,6 +498,8 @@ to the target table by the configured primary key.
     validation and can still collapse into the same key in the database.
 - `LazyOrm::WHERE` filters which target rows are updated; it never restricts
   the staging-table insert.
+- A nonempty GROUP BY, HAVING, ORDER BY or LIMIT rejects the entire bulk
+  update. Select the intended batch rows before calling `setProperties()`.
 - When the input violates the contract (empty batch, empty row, missing or
   unconfigured primary key, NULL or mixed-type primary key, inconsistent
   column sets, duplicate primary keys under the C++-side rules above,
@@ -584,9 +584,9 @@ std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
 
 #### Parameterized Bulk UPDATE
 
-`buildParameterized()` generates the same statement sequence with every
-batch value and every `WHERE` value bound as a parameter — no user data is
-interpolated into the SQL text. Batch parameters are ordered row by row,
+`buildParameterized()` binds all batch values and uses the ordinary condition
+rules for `WHERE`, including `IS NULL` without a placeholder.
+Batch parameters are ordered row by row,
 column by column, and the `WHERE` parameters follow all batch parameters.
 PostgreSQL placeholders (`$1`, `$2`, ...) are numbered across all statements;
 MariaDB and SQLite use `?` placeholders in binding order.
@@ -636,8 +636,9 @@ BEGIN or COMMIT and does not mutate the transaction. The transaction method
 same SQL as `queryString()`; it preserves repeated spaces in literals, quoted
 identifiers, and comments. Raw SQL statements should include their intended
 terminators; a line comment that precedes later SQL must end with a newline.
-The generator does not validate fragments or detect constituent query-generation
-errors. Use the [API reference](api.md#transaction) for the precise concatenation
+If a child generates empty SQL, both transaction methods return empty SQL.
+The generator does not validate arbitrary SQL fragments.
+See the [API reference](api.md#transaction) for the precise concatenation
 and `LazyTransaction` dispatch contract.
 
 ### Basic Transaction
@@ -702,7 +703,7 @@ lazyOrm[LazyOrm::WHERE] = {
 };
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `age`,`hair`,`name` FROM student WHERE ((`field1` = NULL) OR (`field1` = '') OR (`field1` IS NULL) AND (`field1` BETWEEN '1111' AND '2222')) ;
+// Output: SELECT `age`,`hair`,`name` FROM student WHERE ((`field1` IS NULL) OR (`field1` = '') OR (`field1` IS NULL) AND (`field1` BETWEEN '1111' AND '2222')) ;
 ```
 
 ### Complex Nested Conditions
@@ -873,12 +874,10 @@ connection):
 - In PostgreSQL, `?` is treated solely as an operator rather than a placeholder;
   a standalone stray `?` with zero parameters cannot be distinguished from
   operator syntax without schema/type information.
-- In SQLite, only `?` positional placeholders are supported by LazyOrm;
-  SQLite-native `?NNN`, `:name`, and `@name` host parameter syntaxes are not
-  recognized as LazyOrm placeholders (while `$`-prefixed tokens such as `$1`
-  and `$name` are rejected).
-- Unterminated quotes, comments, or dollar-quoted strings swallow through the
-  end of the SQL string.
+- SQLite accepts `?` on both paths and `$N` for regular substitution only.
+  `?NNN` and `$name` are rejected. `:name` and `@name` are left unrecognized.
+- Unterminated quoted tokens and block comments fail generation, except that
+  SQLite accepts a block comment ending at EOF. Line comments may end at EOF.
 
 ### Raw Query with Numbered Placeholders
 
@@ -916,11 +915,11 @@ std::string sqliteQuery = lazyOrm.queryString(LazyOrm::LazyOrm::DBMS_TYPE::Sqlit
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::SELECT] = "users";
 lazyOrm << "department";
-lazyOrm[LazyOrm::COUNT_PROPS] = {"*", "COUNT(*) as total"};
+lazyOrm[LazyOrm::COUNT_PROPS] = {"*"};
 lazyOrm[LazyOrm::GROUPBY] = {{"department"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `department`,COUNT(*),COUNT(*) as total FROM users GROUP BY `department`;
+// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department` ;
 ```
 
 ### COUNT with HAVING
@@ -929,14 +928,14 @@ std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::SELECT] = "users";
 lazyOrm << "department";
-lazyOrm[LazyOrm::COUNT_PROPS] = {"COUNT(*)"};
+lazyOrm[LazyOrm::COUNT_PROPS] = {"*"};
 lazyOrm[LazyOrm::GROUPBY] = {{"department"}};
 
-LazyOrm::HavingFilter having = {{"COUNT(*)", ">", "2"}};
+LazyOrm::HavingFilter having = {{"[func]COUNT(*)", ">", 2}};
 lazyOrm[LazyOrm::Having::HAVING] = having;
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department` HAVING ((`COUNT(*)` > '2')) ;
+// Output: SELECT `department`,COUNT(*) FROM users GROUP BY `department` HAVING (COUNT(*) > '2') ;
 ```
 
 ## Database-Specific Examples
@@ -962,7 +961,7 @@ lazyOrm << "name" << "email";
 lazyOrm[LazyOrm::LIMIT] = {{"10", "20"}};
 
 std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
-// Output: SELECT `email`,`name` FROM users LIMIT 10 OFFSET 20;
+// Output: SELECT `email`,`name` FROM users LIMIT 10 OFFSET 20 ;
 ```
 
 ### MariaDB/MySQL
@@ -1031,18 +1030,14 @@ std::cout << lazyOrm.query_with_trim_consecutive_spaces() << std::endl;
 ### Soft Delete Pattern
 
 ```cpp
-// Include deleted records
+// Exclude deleted records
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::SELECT] = "users";
 lazyOrm << "name" << "email";
 lazyOrm[LazyOrm::WHERE] = {{"deleted_at", "NULL"}};
 
-// Only active records
-lazyOrm[LazyOrm::WHERE] = {
-    {"deleted_at", "NULL"},
-    {"AND"},
-    {"active", true}
-};
+// Append a further restriction to the existing WHERE
+lazyOrm[LazyOrm::WHERE] = {{"active", true}};
 ```
 
 ### Audit Log with Transaction

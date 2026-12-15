@@ -1,6 +1,6 @@
 
 > **⚠️ Warning: Under Active Development**  
-> This library is in the early stages of development. The API is unstable and may change significantly without notice until version 1.0.0 is released. Expect bugs, incomplete documentation, and rough edges.
+> The API is under active development. Review the [public API inventory and compatibility notes](docs/public-contract.md) when upgrading.
 >
 > **🚧 Not recommended for production use.**
 

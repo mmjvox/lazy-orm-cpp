@@ -24,8 +24,13 @@ int main() {
 
 ## Build
 
-```bash
-g++ -std=c++20 main.cpp -o myapp -I/path/to/lazy-orm-cpp/include -L/path/to/lazy-orm-cpp/build -llazyorm
+Link the [source or installed CMake target](installation.md) to include both
+LazyOrm and its `lazyvariant` dependency.
+
+```cmake
+find_package(lazyorm CONFIG REQUIRED)
+add_executable(myapp main.cpp)
+target_link_libraries(myapp PRIVATE lazyorm::lazyorm)
 ```
 
 For more examples, see [Use Cases](usecases.md).

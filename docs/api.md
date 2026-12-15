@@ -1,6 +1,6 @@
 # API Reference
 
-Complete API reference for LazyOrm-CPP.
+See the [public API inventory](public-contract.md) for the complete surface, including inherited methods and compatibility notes.
 
 ## Overview
 
@@ -102,7 +102,7 @@ Get or set a property using operator syntax.
 **Example:**
 ```cpp
 lazy->operator[]("name") = "John";
-DbVariant name = lazy->operator[]("name");
+LazyOrm::DbVariant name = lazy->operator[]("name");
 ```
 
 ---
@@ -110,7 +110,11 @@ DbVariant name = lazy->operator[]("name");
 ```cpp
 void setProperties(const std::vector<std::string> &keys);
 ```
-Sets SELECT columns as a vector.
+Adds SELECT columns. A flat list of C strings also works, including exactly two
+keys. Key/value lists add or replace entries. Rendering visits them in map order.
+For homogeneous pairs of C strings, `std::string` or `DbVariant`, the two-element
+array overload disambiguates properties from batch rows. Prefer `DbVariant{}`
+for NULL. A null C-string key throws `std::invalid_argument` in these overloads.
 
 **Example:**
 ```cpp
@@ -224,7 +228,7 @@ Access HAVING filter.
 **Example:**
 ```cpp
 auto& having = lazy->operator[](LazyOrm::Having::HAVING);
-having = {{"COUNT(*)", ">", "2"}};
+having = {{"[func]COUNT(*)", ">", 2}};
 ```
 
 ---
@@ -236,7 +240,7 @@ Sets nested HAVING conditions.
 
 **Example:**
 ```cpp
-LazyOrm::HavingFilter hf = {{"COUNT(*)", ">", "2"}};
+LazyOrm::HavingFilter hf = {{"[func]COUNT(*)", ">", 2}};
 lazy->setNestedHaving(hf);
 ```
 
@@ -304,11 +308,12 @@ std::vector<std::string> keys = upsert.uniqueKeys();
 ```cpp
 void setCountType(std::initializer_list<DbVariant> countFields);
 ```
-Sets COUNT fields for aggregation.
+Replaces the list of COUNT arguments for SELECT. Use `"*"`, a column name or
+`"[DISTINCT]column"`. The builder supplies the surrounding `COUNT(...)`.
 
 **Example:**
 ```cpp
-lazy->setCountType({"*", "name", "age as age_group"});
+lazy->setCountType({"*", "name", "[DISTINCT]age"});
 ```
 
 ---
@@ -352,7 +357,8 @@ Gets the table name.
 ```cpp
 std::map<DbVariant, DbVariant> properties() const;
 ```
-Gets all properties.
+Gets all ordinary properties by value. Key-only entries have an empty string
+value. This snapshot does not carry the raw parameter shorthand flags.
 
 ---
 
@@ -409,6 +415,8 @@ The query builder only generates SQL; it does not execute it. The regular
 `AbstractLazy` getters above return copies, except `getFilter()`, which returns a
 const reference owned by the builder. Subscript overloads return mutable
 references to builder-owned state and must not outlive the builder.
+
+The public `static const char *version` points to the build's version string.
 
 Changing the query type keeps the table, properties, batch, keys, counts and
 filters. Assign a default builder for a fresh query. Copying a builder copies
@@ -627,6 +635,8 @@ For `RAW_QUERY`, `sql` is returned unchanged. Parameters come from the property
 map in ascending key order (lexicographic for string keys). Explicit key/value
 entries contribute their values, including empty strings. Key-only shorthand
 (`<< "value"` or `setProperties(vector<string>)`) contributes the keys themselves.
+Choose `RAW_QUERY` before adding parameters so `COUNT(...)` is treated as a
+literal key or shorthand value. Mutable property lookup clears shorthand status.
 
 PostgreSQL requires numbered placeholders with every index from 1 through
 `params.size()` referenced at least once; repeats and out-of-order references are
@@ -679,6 +689,22 @@ an additional application-facing contract.
 
 ## Database-Specific Classes
 
+Each concrete builder also accepts `const AbstractLazy&` for construction and
+assignment. Its `setFilter()` copies the corresponding dialect filter by value.
+`appendFilter(const Filters&, DbVariant)` extends a clause without replacing
+the other clauses. Both renderers apply the same composition checks.
+
+| Operation | MariaDB | PostgreSQL | SQLite |
+| --- | --- | --- | --- |
+| SELECT / SELECT DISTINCT | WHERE, GROUP BY, HAVING, ORDER BY, LIMIT | Same | Same |
+| UPDATE / DELETE | WHERE, ORDER BY, single LIMIT | WHERE only | WHERE, optional LIMIT with offset. ORDER BY requires LIMIT and the SQLite extension |
+| BULK_UPDATE | WHERE only | WHERE only | WHERE only |
+| COUNT / CONTAINS | Only WHERE affects the result | Same | Same |
+| INSERT family and BULK_INSERT | Filters ignored | Filters ignored | Filters ignored |
+
+Unsupported nonempty clauses on UPDATE, DELETE and BULK_UPDATE return empty SQL.
+SQLite needs `SQLITE_ENABLE_UPDATE_DELETE_LIMIT` for limited mutations.
+
 ### MariadbLazy
 
 MariaDB/MySQL specific implementation.
@@ -695,8 +721,8 @@ MariadbLazy(const std::string &table, const Query &queryType);
 LazyOrm::MariadbLazy lazyOrm;
 lazyOrm[LazyOrm::INSERT] = "users";
 
-// or
-LazyOrm::MariadbLazy lazyOrm("users", LazyOrm::INSERT);
+// Equivalent constructor form
+LazyOrm::MariadbLazy other("users", LazyOrm::INSERT);
 ```
 
 `MariadbLazy` also provides
@@ -768,12 +794,27 @@ void setFilterForReserved(const std::initializer_list<std::pair<LazyOrm::Filters
 void setFilter(std::initializer_list<LazyOrm::FilterVariant> filterVariantList);
 void setFilter(const Filters &filter, std::initializer_list<LazyOrm::FilterVariant> filterVariantList);
 void setFilter(const Filters &filter, LazyOrm::FilterVariant filterVariant);
+void appendFilter(const Filters &filter, DbVariant &value);
 ```
+
+`setFilter` replaces the selected clause. The name-first form accepts
+`orderby`, `orderby_asc`, `orderby_desc`, `groupby` and `limit`, ignoring
+case. Unknown names have no effect. A per-column `[ASC]` or `[DESC]` suffix
+overrides the common direction. Subscripting reserves a clause on the same
+filter object and immediately sets the direction for an order selector.
+Assignment of a `FilterVariant` consumes the reservation. Use the const getters
+to inspect a clause without changing this state.
+
+Use `query[LazyOrm::LIMIT] = {{count, offset}}` for portable pagination. A
+single entry, including a comma string, has the same meaning as a scalar.
+`"3,7"` means offset 3 and count 7 on MariaDB and SQLite, count 3 and offset 7
+on PostgreSQL. The legacy three-token `{{3, ",", 7}}` uses offset first on
+MariaDB only. Numeric arguments are bound in rendered LIMIT/OFFSET order.
 
 **Example:**
 ```cpp
 LazyOrm::MariadbFilteringLazy filters;
-filters.setFilter(LazyOrm::ORDERBY, {{"name", "age"}});
+filters.setFilter(LazyOrm::ORDERBY, {"name", "age"});
 filters.setFilter(LazyOrm::LIMIT, "10,10");
 ```
 
@@ -825,6 +866,8 @@ FilterVariant groupConditions() const;
 
 ```cpp
 std::string filter_conditions_with_trim_consecutive_spaces();
+std::string orderByString() const;
+std::string groupByString() const;
 ```
 
 `filter_conditions_with_trim_consecutive_spaces()` is the public compatibility
@@ -897,6 +940,7 @@ LazyOrm::WhereFilter wf3 = {
 void append(std::vector<DbVariant> variants);
 void append(std::initializer_list<std::variant<std::vector<DbVariant>,DbVariant>> variants);
 void append(std::vector<WhereFilter> wfs);
+void setWhereFilterVector(std::vector<WhereFilter> wfs);
 ```
 
 **Example:**
@@ -950,13 +994,20 @@ The default constructor is implicit. Other constructors, including the string,
 
 **Example:**
 ```cpp
-LazyOrm::HavingFilter hf = {{"COUNT(*)", ">", "2"}};
+LazyOrm::HavingFilter hf = {{"[func]COUNT(*)", ">", 2}};
 ```
 
 ### Shared WHERE/HAVING condition contract
 
 - `HavingFilter` inherits the condition tree and mutation operations from
   `WhereFilter`; its clause prefix is `HAVING` rather than `WHERE`.
+- Use `WHERE` and `Having::HAVING` to access the trees. Other enum values
+  select the same tree without inserting an operator. Put `{"OR"}` or
+  `{"NOT"}` in the condition array to express logic. Homogeneous `std::string`
+  or `DbVariant` token lists form one condition. For mixed runtime types use
+  `WhereFilter(std::vector<DbVariant>{column, value})` to avoid competing
+  conversions. Direct construction from a C string creates a raw fragment.
+  Passing a null C-string pointer to this constructor throws `std::invalid_argument`.
 - Filter assignment appends a nonempty operand rather than replacing existing
   state. Empty assignment is a no-op, as is self-assignment. `setNestedWhere()`
   and `setNestedHaving()` retain this append-like behavior; passing a snapshot
@@ -1688,12 +1739,12 @@ which uses vector bounds checking and throws `std::out_of_range`.
 LazyOrm::ResultRow row;
 
 // By column name
-DbVariant name = row.value("name", "unknown");
-DbVariant email = row["email"];
+LazyOrm::DbVariant name = row.value("name", "unknown");
+LazyOrm::DbVariant email = row["email"];
 
 // By column index
-DbVariant firstCol = row.at(0);
-DbVariant secondCol = row.value(1);
+LazyOrm::DbVariant firstCol = row.at(0);
+LazyOrm::DbVariant secondCol = row.value(1);
 ```
 
 ---
@@ -1929,10 +1980,10 @@ void AggregationExample() {
     LazyOrm::MariadbLazy select;
     select[LazyOrm::SELECT] = "users";
     select << "department";
-    select[LazyOrm::COUNT_PROPS] = {"*", "COUNT(*) as total"};
+    select[LazyOrm::COUNT_PROPS] = {"*"};
     select[LazyOrm::GROUPBY] = {{"department"}};
 
-    LazyOrm::HavingFilter having = {{"COUNT(*)", ">", "2"}};
+    LazyOrm::HavingFilter having = {{"[func]COUNT(*)", ">", 2}};
     select[LazyOrm::Having::HAVING] = having;
 
     std::cout << select.query_with_trim_consecutive_spaces() << std::endl;

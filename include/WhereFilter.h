@@ -2,6 +2,8 @@
 #define WHEREFILTER_H
 
 #include "DbVariant.h"
+#include <stdexcept>
+#include <type_traits>
 
 namespace LazyOrm {
 
@@ -27,6 +29,18 @@ public:
 
     WhereFilter(std::string str);
     WhereFilter(DbVariant variant);
+    // Direct construction from a C string otherwise has two conversions.
+    // Keep it explicit so literals inside a condition remain DbVariant tokens.
+    template<class T> requires (std::is_same_v<T, const char *> || std::is_same_v<T, char *>)
+    explicit WhereFilter(T text)
+        : WhereFilter(std::string(text ? text : throw std::invalid_argument("Null condition text"))) {}
+
+    // Strings and DbVariants can each convert to both a filter and a token.
+    template<class T> requires (std::is_same_v<T, std::string> || std::is_same_v<T, DbVariant>)
+    WhereFilter(std::initializer_list<T> tokens)
+    {
+        append(std::vector<DbVariant>(tokens.begin(), tokens.end()));
+    }
     WhereFilter(std::initializer_list<WhereFilter> wfs);
     WhereFilter(std::initializer_list<std::variant<std::vector<DbVariant>,DbVariant>> variants);
     WhereFilter(std::vector<DbVariant> variants);

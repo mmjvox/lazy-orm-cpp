@@ -82,11 +82,13 @@ struct Limit {
 inline Limit limit(const FilterVariant &input)
 {
     Limit result;
-    result.scalar = std::holds_alternative<DbVariant>(input);
     if (input.empty()) {
         return result;
     }
     result.values = input.toDbVariants();
+    // A one-element array and a scalar are interchangeable across the
+    // subscript, named filter and enum setter paths, including comma text.
+    result.scalar = result.values.size() == 1;
     if (result.scalar) {
         const std::string text = result.values.front().toString();
         const auto comma = text.find(',');

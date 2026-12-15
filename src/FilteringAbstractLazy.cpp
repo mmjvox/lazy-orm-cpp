@@ -153,10 +153,12 @@ void FilteringAbstractLazy::setFilter(std::initializer_list<LazyOrm::FilterVaria
 
     const auto filter = conditions.at(0).toLowerString();
 
-    if(filter=="orderby")
+    if(filter=="orderby" || filter=="orderby_asc" || filter=="orderby_desc")
     {
         conditions.erase(conditions.begin());
-        setFilter(ORDERBY, FilterVariant(conditions));
+        const auto direction = filter == "orderby_asc" ? ORDERBY_ASC :
+                               filter == "orderby_desc" ? ORDERBY_DESC : ORDERBY;
+        setFilter(direction, FilterVariant(conditions));
     }
     else if(filter=="groupby")
     {

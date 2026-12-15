@@ -70,10 +70,13 @@ bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
         !mHavingFilter.empty() && mHavingFilter.toString().empty()) {
         return false;
     }
-    if (mQueryType == BULK_UPDATE && !mHavingFilter.empty()) {
-        return false; // Do not silently drop a restriction on a mutation.
+    if (mQueryType == BULK_UPDATE) {
+        // The staging update can apply WHERE only. Never silently discard
+        // a requested restriction or ordering when mutating the batch.
+        return mHavingFilter.empty() && getFilter().groupConditions().empty() &&
+               getFilter().orderConditions().empty() && getFilter().limitConditions().empty();
     }
-    if (mQueryType == RAW_QUERY || mQueryType == BULK_UPDATE || mQueryType == UNDEFINED || mQueryType == INIT) {
+    if (mQueryType == RAW_QUERY || mQueryType == UNDEFINED || mQueryType == INIT) {
         return true;
     }
     if (DbVariant(mTabeName).trim().empty()) {
@@ -243,6 +246,9 @@ std::string AbstractLazy::string_join(const std::string &delimiter, const std::v
 
 bool AbstractLazy::appendPropAsCount(DbVariant prop)
 {
+    // RAW_QUERY keys are parameter labels or shorthand data, even when
+    // their spelling coincides with a SELECT aggregate.
+    if (mQueryType == RAW_QUERY) return false;
     std::string countKey = prop.toString();
     countKey.erase(std::remove_if(countKey.begin(), countKey.end(),
         [](unsigned char ch) { return std::isspace(ch); }), countKey.end());
