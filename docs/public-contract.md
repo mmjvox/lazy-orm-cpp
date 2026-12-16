@@ -134,10 +134,16 @@ and `toDbVariants() -> Vec<V>`. The default scalar contains a monostate.
 - Void `append` takes `Vec<V>`, `IL<Token>` or `Vec<W>`. Void
   `setWhereFilterVector(Vec<W>)` replaces the tree, including clearing it.
 
-`HavingFilter` derives from `WhereFilter`, inherits its constructors and
-changes the clause prefix. `WhereFilterPostgre` derives from `WhereFilter`
-and supplies default and `const WhereFilter&` construction, overriding identifier
-rendering privately. Query-level PostgreSQL HAVING also uses double quotes.
+`HavingFilter` derives from `WhereFilter`, inherits its constructors (except copy
+and move), and changes the clause prefix. Its implicitly declared
+`operator=(const HavingFilter&) -> HavingFilter&` appends via the base assignment
+operator and hides `WhereFilter::operator=(const WhereFilter&) -> void`, so
+direct `hf = WhereFilter(...)` does not compile while `wf = HavingFilter(...)`
+slices to `const WhereFilter&`. `WhereFilterPostgre` derives from `WhereFilter`
+and supplies default and implicit `const WhereFilter&` construction, overriding
+identifier rendering privately; its implicit assignment operator likewise returns
+`WhereFilterPostgre&` and hides the base `void` assignment. Query-level
+PostgreSQL HAVING also uses double quotes.
 
 ### Joins and transactions
 
@@ -163,7 +169,8 @@ The non-const `query_with_trim_consecutive_spaces()` returns `S`.
 `IL<LazyOrm>` construction, ordinary copies and both virtual overrides. The
 three dialect classes add implicit construction and void assignment from
 `const Transaction&`. `LazyTransaction` adds const overloads of all three
-rendering names taking `const DBMS_TYPE&`, hiding the base trim alias. Its
+rendering names taking `const DBMS_TYPE&`, hiding the base trim alias, and its
+implicit copy assignment hides `Transaction::operator=(const Transaction&)`. Its
 no-argument overrides return empty strings. Empty dialect transactions emit
 wrappers, and the body-only method returns an empty string. An invalid child
 fails the entire render. Transactions and joins generate regular SQL only.
@@ -246,10 +253,12 @@ variant types have nonvirtual destructors.
 | `Result` mutation | With `R=ResultRow`, void `resize(size_t)` or `resize(size_t,const R&)`, `push_back(const R&)` or `push_back(R&&)`, `assign(size_t,const R&)`, `assign(first,last)` or `assign(IL<R>)`. `insert` takes a const iterator position then `const R&`, `R&&`, count and `const R&`, an input iterator pair or `IL<R>`. It returns an iterator. Both range methods require input iterators. `emplace(position,args...)` returns an iterator and `emplace_back(args...)` returns `R&`. |
 | `ResultRow` | `value(S,V={})`, `operator[](S)`, `at(unsigned long long)` and `value(unsigned long long)` are const and return `V` copies. Void `insert(S,V)` replaces a named cell. Void `setColumnNamesPtr(std::shared_ptr<Vec<S>>)` shares a schema. |
 
-`ResultRow` hides numeric map subscripting. Use `row.at(0)` or `row.value(0)`
-for a numeric index. `row[0]` can select a null string pointer conversion.
-Missing cells yield monostate or the supplied fallback. `Result::at` throws
-on a missing row. Results store caller-supplied state independently of errors.
+`ResultRow` hides numeric map subscripting, base `at`, and base `insert`. Use
+`row.at(0)` or `row.value(0)` for a numeric index (both are const, return a
+`DbVariant` copy, and return monostate when missing). `row[0]` can select a
+null string pointer conversion. Missing named cells yield monostate or the
+supplied fallback. `Result::at` throws on a missing row. Results store
+caller-supplied state independently of errors.
 Copies share the schema and own their cells. Result moves can allocate and
 reset the source. Row moves are nonthrowing and retain shared schema ownership
 in the source. Base container operations can bypass schema handling.

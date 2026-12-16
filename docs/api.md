@@ -903,6 +903,12 @@ WHERE clause builder supporting nested conditions.
 WhereFilter();
 WhereFilter(std::string str);
 WhereFilter(DbVariant variant);
+// Explicit for C-string pointers (const char* / char*)
+template<class T> requires (std::is_same_v<T, const char *> || std::is_same_v<T, char *>)
+explicit WhereFilter(T text);
+// Homogeneous std::string or DbVariant token lists
+template<class T> requires (std::is_same_v<T, std::string> || std::is_same_v<T, DbVariant>)
+WhereFilter(std::initializer_list<T> tokens);
 WhereFilter(std::initializer_list<WhereFilter> wfs);
 WhereFilter(std::initializer_list<std::variant<std::vector<DbVariant>,DbVariant>> variants);
 WhereFilter(std::vector<DbVariant> variants);
@@ -1752,7 +1758,7 @@ LazyOrm::DbVariant secondCol = row.value(1);
 #### Insert
 
 ```cpp
-void insert(const std::string key, const DbVariant dbVariant);
+void insert(const std::string key, DbVariant dbVariant);
 ```
 
 Inserting an existing column name replaces its cell. Duplicate names resolve
