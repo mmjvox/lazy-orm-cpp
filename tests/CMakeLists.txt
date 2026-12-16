@@ -23,6 +23,10 @@ foreach(each_file ${CppFiles})
     add_executable(${EACH_NAME} ${each_file})
     target_compile_definitions(${EACH_NAME} PRIVATE $<$<CONFIG:Debug>:DEBUG_MODE>)
     target_link_libraries(${EACH_NAME} PRIVATE lazyorm Catch2::Catch2WithMain)
+    if(LAZYORM_COVERAGE)
+        target_compile_options(${EACH_NAME} PRIVATE --coverage)
+        target_link_options(${EACH_NAME} PRIVATE --coverage)
+    endif()
     catch_discover_tests(${EACH_NAME})
 endforeach()
 
@@ -32,4 +36,9 @@ if(NOT CMAKE_CROSSCOMPILING AND EXISTS "${lazyorm_SOURCE_DIR}/lazy-variant/CMake
         "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
         "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
         "-DCONFIG=$<CONFIG>" -P "${CMAKE_CURRENT_SOURCE_DIR}/package/check.cmake")
+    add_test(NAME lazyorm.package.shared COMMAND "${CMAKE_COMMAND}"
+        "-DSOURCE=${lazyorm_SOURCE_DIR}" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/package-shared-$<CONFIG>"
+        "-DGENERATOR=${CMAKE_GENERATOR}" "-DPLATFORM=${CMAKE_GENERATOR_PLATFORM}"
+        "-DTOOLSET=${CMAKE_GENERATOR_TOOLSET}" "-DCOMPILER=${CMAKE_CXX_COMPILER}"
+        "-DCONFIG=$<CONFIG>" "-DSHARED_LIBS=ON" -P "${CMAKE_CURRENT_SOURCE_DIR}/package/check.cmake")
 endif()

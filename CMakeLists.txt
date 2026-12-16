@@ -104,6 +104,15 @@ target_compile_features(lazyorm PUBLIC cxx_std_20)
 target_compile_definitions(lazyorm PRIVATE LazyOrm_LIBRARY
     lazy_orm_version="${PROJECT_VERSION}" $<$<CONFIG:Debug>:DEBUG_MODE>)
 
+option(LAZYORM_COVERAGE "Enable compiler code coverage instrumentation (GCC/Clang)" OFF)
+if(LAZYORM_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        message(FATAL_ERROR "LAZYORM_COVERAGE requires GCC or Clang")
+    endif()
+    target_compile_options(lazyorm PRIVATE --coverage)
+    target_link_options(lazyorm PRIVATE --coverage)
+endif()
+
 
 option(orm_tests "build tests of lazy-orm-cpp" OFF)
 if(orm_tests)

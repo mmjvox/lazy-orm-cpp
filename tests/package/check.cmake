@@ -9,6 +9,9 @@ endfunction()
 
 set(configure "${CMAKE_COMMAND}" -G "${GENERATOR}"
     "-DCMAKE_CXX_COMPILER=${COMPILER}")
+if(SHARED_LIBS)
+    list(APPEND configure "-DBUILD_SHARED_LIBS=ON")
+endif()
 if(PLATFORM)
     list(APPEND configure -A "${PLATFORM}")
 endif()

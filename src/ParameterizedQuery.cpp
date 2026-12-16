@@ -653,6 +653,9 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         result.sql = mTabeName;
         result.params.reserve(resolved.size());
         for (const auto &entry : resolved) {
+            if (entry.value.isList()) {
+                return {};
+            }
             result.params.push_back(entry.value);
         }
         return result;
