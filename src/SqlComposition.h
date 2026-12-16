@@ -86,7 +86,13 @@ inline std::string quoteComponent(const std::string &component, char quoteChar, 
 
 inline std::string quoteStringLiteral(const std::string &in, Dialect dialect, bool *ok = nullptr)
 {
-    if (dialect != Dialect::MariaDB && containsNullByte(in)) {
+    // All dialects double single quotes inside '...' literals without emitting
+    // backslash escapes. On MariaDB, backslashes and NUL bytes are rejected
+    // because any '...' literal containing '\' or '\0' is ambiguous across
+    // default mode and NO_BACKSLASH_ESCAPES, whereas hex/CHAR()/CAST forms
+    // change binary collation/encoding or are invalid in literal-only syntax.
+    if (containsNullByte(in) ||
+        (dialect == Dialect::MariaDB && in.find('\\') != std::string::npos)) {
         if (ok) *ok = false;
         return {};
     }
@@ -94,27 +100,11 @@ inline std::string quoteStringLiteral(const std::string &in, Dialect dialect, bo
     std::string out;
     out.reserve(in.size() + 2);
     out.push_back('\'');
-    if (dialect == Dialect::MariaDB) {
-        for (char ch : in) {
-            if (ch == '\0') {
-                out.push_back('\\');
-                out.push_back('0');
-            } else if (ch == '\\' || ch == '\'') {
-                out.push_back('\\');
-                out.push_back(ch);
-            } else {
-                out.push_back(ch);
-            }
+    for (char ch : in) {
+        if (ch == '\'') {
+            out.push_back('\'');
         }
-    } else {
-        // PostgreSQL (standard_conforming_strings=on) and SQLite double
-        // single quotes and treat backslashes as ordinary characters.
-        for (char ch : in) {
-            if (ch == '\'') {
-                out.push_back('\'');
-            }
-            out.push_back(ch);
-        }
+        out.push_back(ch);
     }
     out.push_back('\'');
     return out;

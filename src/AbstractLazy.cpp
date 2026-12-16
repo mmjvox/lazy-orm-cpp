@@ -912,7 +912,15 @@ std::string AbstractLazy::contains_query() const
 {
     std::string queryString = "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM ";
     queryString.append(mTabeName);
-    queryString.append(mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto dialect = toCompositionDialect(rawQueryDialect());
+        bool ok = true;
+        const auto body = FilterSql::render(mWhereFilter, [&](const auto &items) {
+            return FilterSql::condition(items, dialect, {}, &ok);
+        }, false, false, &ok);
+        if (!ok || body.empty()) return {};
+        queryString.append(" WHERE " + body + " ");
+    }
     queryString.append(";");
     return queryString;
 }
@@ -921,7 +929,15 @@ std::string AbstractLazy::count_query() const
 {
     std::string queryString = "SELECT COUNT(*) AS \"count\" FROM ";
     queryString.append(mTabeName);
-    queryString.append(mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto dialect = toCompositionDialect(rawQueryDialect());
+        bool ok = true;
+        const auto body = FilterSql::render(mWhereFilter, [&](const auto &items) {
+            return FilterSql::condition(items, dialect, {}, &ok);
+        }, false, false, &ok);
+        if (!ok || body.empty()) return {};
+        queryString.append(" WHERE " + body + " ");
+    }
     queryString.append(";");
     return queryString;
 }

@@ -642,12 +642,10 @@ void mutations(bool postgre, bool maria)
 template<class Lazy>
 void whitespace(bool postgre)
 {
-    constexpr bool maria = std::is_same_v<Lazy, LazyOrm::MariadbLazy>;
     auto query = select<Lazy>();
     query[WHERE] = {{"text", "hello    O'Brien"}};
     requireQuery(query, postgre,
-        maria ? "SELECT `id` FROM items WHERE (`text` = 'hello    O\\'Brien') ;"
-              : "SELECT `id` FROM items WHERE (`text` = 'hello    O''Brien') ;",
+        "SELECT `id` FROM items WHERE (`text` = 'hello    O''Brien') ;",
         "SELECT `id` FROM items WHERE (`text` = ?) ;", {"hello    O'Brien"});
     const std::string raw = postgre
         ? "name = 'hello    world' AND note = 'it''s    fine' AND \"two    words\" = 1 /* keep    comment */ -- keep    line\n"

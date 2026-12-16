@@ -8,6 +8,7 @@
 #include "TransactionSqlite.h"
 
 #include <catch2/catch_all.hpp>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -27,6 +28,58 @@ void requireRejectedEverywhere(const Query &query)
     REQUIRE(bound.params.empty());
 }
 
+// Simulates MariaDB's single-quoted string literal lexer in both default mode
+// (backslashEscapes=true) and NO_BACKSLASH_ESCAPES mode (backslashEscapes=false).
+// Returns std::nullopt if the token is unterminated, closes early, or has NUL.
+std::optional<std::string> decodeMariaDbSingleQuotedLiteral(const std::string &literal,
+                                                            bool backslashEscapes)
+{
+    if (literal.size() < 2 || literal.front() != '\'' || literal.back() != '\'') {
+        return std::nullopt;
+    }
+    if (literal.find('\0') != std::string::npos) {
+        return std::nullopt;
+    }
+    std::string decoded;
+    size_t i = 1;
+    const size_t end = literal.size();
+    while (i < end) {
+        const char ch = literal[i];
+        if (backslashEscapes && ch == '\\') {
+            if (i + 1 >= end) {
+                return std::nullopt;
+            }
+            const char esc = literal[i + 1];
+            switch (esc) {
+            case '0': decoded.push_back('\0'); break;
+            case 'b': decoded.push_back('\b'); break;
+            case 'n': decoded.push_back('\n'); break;
+            case 'r': decoded.push_back('\r'); break;
+            case 't': decoded.push_back('\t'); break;
+            case 'Z': decoded.push_back('\x1A'); break;
+            default: decoded.push_back(esc); break;
+            }
+            i += 2;
+            continue;
+        }
+        if (ch == '\'') {
+            if (i + 1 < end && literal[i + 1] == '\'') {
+                decoded.push_back('\'');
+                i += 2;
+                continue;
+            }
+            if (i + 1 == end) {
+                return decoded;
+            }
+            // Premature closing quote leaves trailing unquoted SQL.
+            return std::nullopt;
+        }
+        decoded.push_back(ch);
+        ++i;
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 TEST_CASE("String values cannot break out via backslashes, quotes, or embedded NUL bytes", "[security][values]")
@@ -36,25 +89,43 @@ TEST_CASE("String values cannot break out via backslashes, quotes, or embedded N
     const std::string trailingBs = R"(abc\)";
     const std::string embeddedNull("abc\0; DROP", 10);
 
-    // MariaDB escapes \, ', and \0 inside single-quoted literals.
+    // MariaDB doubles single quotes and rejects backslashes and embedded NUL in
+    // regular SQL so generated literals do not depend on NO_BACKSLASH_ESCAPES,
+    // while parameterized queries bind all payloads untouched.
     {
         orm::MariadbLazy jsonQ, fnQ;
         jsonQ[orm::INSERT] = "users";
         jsonQ["a"] = payloadA;
-        jsonQ["b"] = payloadB;
-        jsonQ["c"] = trailingBs;
-        jsonQ["d"] = embeddedNull;
 
         fnQ.setQueryType(orm::INSERT);
         fnQ.setTabeName("users");
-        fnQ.setProperties({{"a", payloadA}, {"b", payloadB}, {"c", trailingBs}, {"d", embeddedNull}});
+        fnQ.setProperties({{"a", payloadA}});
 
         const std::string expectedSql =
-            std::string("INSERT INTO users (`a`,`b`,`c`,`d`) VALUES ('\\'; DROP TABLE users;--','a\\\\\\'; DROP TABLE users;--','abc\\\\','abc\\0; DROP') ;");
+            "INSERT INTO users (`a`) VALUES ('''; DROP TABLE users;--') ;";
         REQUIRE(jsonQ.queryString() == expectedSql);
         REQUIRE(fnQ.queryString() == expectedSql);
 
-        const auto bound = jsonQ.buildParameterized();
+        for (const std::string &unsafeRegular : {payloadB, trailingBs, embeddedNull}) {
+            CAPTURE(unsafeRegular);
+            orm::MariadbLazy badRegular("users", orm::INSERT);
+            badRegular["a"] = unsafeRegular;
+            REQUIRE(badRegular.queryString().empty());
+            REQUIRE(badRegular.query_with_trim_consecutive_spaces().empty());
+
+            const auto bound = badRegular.buildParameterized();
+            REQUIRE(bound.sql == "INSERT INTO users (`a`) VALUES (?) ;");
+            REQUIRE(bound.params.size() == 1);
+            REQUIRE(bound.params[0].toString() == unsafeRegular);
+        }
+
+        orm::MariadbLazy allBound("users", orm::INSERT);
+        allBound["a"] = payloadA;
+        allBound["b"] = payloadB;
+        allBound["c"] = trailingBs;
+        allBound["d"] = embeddedNull;
+        REQUIRE(allBound.queryString().empty());
+        const auto bound = allBound.buildParameterized();
         REQUIRE(bound.sql == "INSERT INTO users (`a`,`b`,`c`,`d`) VALUES (?,?,?,?) ;");
         REQUIRE(bound.params.size() == 4);
         REQUIRE(bound.params[0].toString() == payloadA);
@@ -113,9 +184,20 @@ TEST_CASE("String values cannot break out via backslashes, quotes, or embedded N
 
         orm::MariadbLazy maRaw;
         maRaw[orm::RAW_QUERY] = "SELECT ?, ?;";
-        maRaw["p1"] = trailingBs;
-        maRaw["p2"] = embeddedNull;
-        REQUIRE(maRaw.queryString() == std::string("SELECT 'abc\\\\', 'abc\\0; DROP';"));
+        maRaw["p1"] = payloadA;
+        maRaw["p2"] = "O'Brien";
+        REQUIRE(maRaw.queryString() == "SELECT '''; DROP TABLE users;--', 'O''Brien';");
+
+        orm::MariadbLazy maRawRejected;
+        maRawRejected[orm::RAW_QUERY] = "SELECT ?, ?;";
+        maRawRejected["p1"] = trailingBs;
+        maRawRejected["p2"] = embeddedNull;
+        REQUIRE(maRawRejected.queryString().empty());
+        const auto maRawBound = maRawRejected.buildParameterized();
+        REQUIRE(maRawBound.sql == "SELECT ?, ?;");
+        REQUIRE(maRawBound.params.size() == 2);
+        REQUIRE(maRawBound.params[0].toString() == trailingBs);
+        REQUIRE(maRawBound.params[1].toString() == embeddedNull);
     }
 }
 
@@ -182,8 +264,8 @@ TEST_CASE("Table names, RETURNING keys, and identifiers resist injection and esc
     {
         orm::MariadbLazy sel("users", orm::SELECT);
         sel << "age as 'age2'; DROP TABLE users;--";
-        REQUIRE(sel.queryString() == "SELECT `age` as '\\'age2\\'; DROP TABLE users;--' FROM users;");
-        REQUIRE(sel.buildParameterized().sql == "SELECT `age` as '\\'age2\\'; DROP TABLE users;--' FROM users;");
+        REQUIRE(sel.queryString() == "SELECT `age` as '''age2''; DROP TABLE users;--' FROM users;");
+        REQUIRE(sel.buildParameterized().sql == "SELECT `age` as '''age2''; DROP TABLE users;--' FROM users;");
 
         orm::PostgreLazy pgSel("users", orm::SELECT);
         pgSel << "age as \"age2\"; DROP TABLE users;--";
@@ -347,7 +429,7 @@ TEST_CASE("LIMIT, ORDER BY, GROUP BY, JOIN, RAW_QUERY, and Transactions reject m
         j[orm::Joins] = {{orm::LeftJoin, o, "user_id", "id"}};
         const std::string jsql = j.queryString();
         REQUIRE_FALSE(jsql.empty());
-        REQUIRE(jsql.find("`orders`.`total` as '\\'t\\'; DROP TABLE users;--'") != std::string::npos);
+        REQUIRE(jsql.find("`orders`.`total` as '''t''; DROP TABLE users;--'") != std::string::npos);
     }
 
     // RAW_QUERY rejects embedded NUL in SQL text.
@@ -382,6 +464,261 @@ TEST_CASE("LIMIT, ORDER BY, GROUP BY, JOIN, RAW_QUERY, and Transactions reject m
         for (auto db : {orm::LazyTransaction::MariaDB, orm::LazyTransaction::Postgres, orm::LazyTransaction::Sqlite3}) {
             REQUIRE(txGen.queryString(db).empty());
             REQUIRE(txGen.queryStringWithoutBegining(db).empty());
+        }
+    }
+}
+
+TEST_CASE("MariaDB literal generation is SQL-mode independent across regular and parameterized paths", "[security][mariadb][sql_mode]")
+{
+    struct ModeSafeCase {
+        std::string input;
+        std::string expectedLiteral;
+    };
+
+    const std::vector<ModeSafeCase> modeSafeCases{
+        {"plain text", "'plain text'"},
+        {"", "''"},
+        {"'", "''''"},
+        {"O'Brien", "'O''Brien'"},
+        {"a''b", "'a''''b'"},
+        {"'; DROP TABLE users;--", "'''; DROP TABLE users;--'"},
+        {"café", "'café'"},
+        {"こんにちは", "'こんにちは'"},
+        {"🚀", "'🚀'"},
+        {"O'Brien — naïve — 日本語", "'O''Brien — naïve — 日本語'"},
+    };
+
+    for (const auto &tc : modeSafeCases) {
+        CAPTURE(tc.input);
+        // Verify the expected SQL literal decodes identically under both MariaDB
+        // SQL modes: default (backslash escapes enabled) and NO_BACKSLASH_ESCAPES.
+        const auto defaultModeDecoded = decodeMariaDbSingleQuotedLiteral(tc.expectedLiteral, true);
+        const auto noBackslashDecoded = decodeMariaDbSingleQuotedLiteral(tc.expectedLiteral, false);
+        REQUIRE(defaultModeDecoded.has_value());
+        REQUIRE(noBackslashDecoded.has_value());
+        REQUIRE(*defaultModeDecoded == tc.input);
+        REQUIRE(*noBackslashDecoded == tc.input);
+
+        // INSERT (both JSON-like and function-based APIs)
+        {
+            orm::MariadbLazy jsonQ, fnQ;
+            jsonQ[orm::INSERT] = "users";
+            jsonQ["name"] = tc.input;
+            fnQ.setQueryType(orm::INSERT);
+            fnQ.setTabeName("users");
+            fnQ.setProperties({{"name", tc.input}});
+
+            const std::string expectedSql = "INSERT INTO users (`name`) VALUES (" + tc.expectedLiteral + ") ;";
+            REQUIRE(jsonQ.queryString() == expectedSql);
+            REQUIRE(fnQ.queryString() == expectedSql);
+
+            const auto bound = jsonQ.buildParameterized();
+            REQUIRE(bound.sql == "INSERT INTO users (`name`) VALUES (?) ;");
+            REQUIRE(bound.params.size() == 1);
+            REQUIRE(bound.params[0].toString() == tc.input);
+        }
+
+        // UPDATE + WHERE
+        {
+            orm::MariadbLazy q("users", orm::UPDATE);
+            q["name"] = tc.input;
+            q[orm::WHERE] = {{"tag", tc.input}};
+            const std::string expectedSql =
+                "UPDATE users SET `name`=" + tc.expectedLiteral + " WHERE (`tag` = " + tc.expectedLiteral + ") ;";
+            REQUIRE(q.queryString() == expectedSql);
+
+            const auto bound = q.buildParameterized();
+            REQUIRE(bound.sql == "UPDATE users SET `name`=? WHERE (`tag` = ?) ;");
+            REQUIRE(bound.params.size() == 2);
+            REQUIRE(bound.params[0].toString() == tc.input);
+            REQUIRE(bound.params[1].toString() == tc.input);
+        }
+
+        // BULK_UPDATE (staging value + WHERE)
+        {
+            orm::MariadbLazy q("users", orm::BULK_UPDATE);
+            q[orm::PrimaryKey] = "id";
+            q.setProperties({{{"id", 1}, {"name", tc.input}}});
+            q[orm::WHERE] = {{"tag", tc.input}};
+
+            const std::string expectedSql =
+                "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users`; \n"
+                "CREATE TEMPORARY TABLE `lazyormtemp_users` LIKE `users`; \n"
+                "INSERT INTO `lazyormtemp_users` (`id`,`name`) VALUES ('1'," + tc.expectedLiteral + ") ; \n"
+                "UPDATE `users` t JOIN `lazyormtemp_users` u ON t.`id` = u.`id` SET t.`name` = u.`name` WHERE (t.`tag` = " + tc.expectedLiteral + ") ; \n"
+                "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users`;";
+            REQUIRE(q.queryString() == expectedSql);
+
+            const auto bound = q.buildParameterized();
+            REQUIRE(bound.sql ==
+                "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users` ; "
+                "CREATE TEMPORARY TABLE `lazyormtemp_users` LIKE `users` ; "
+                "INSERT INTO `lazyormtemp_users` (`id`,`name`) VALUES (?,?) ; "
+                "UPDATE `users` t JOIN `lazyormtemp_users` u ON t.`id` = u.`id` SET t.`name` = u.`name` WHERE (t.`tag` = ?) ; "
+                "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users` ;");
+            REQUIRE(bound.params.size() == 3);
+            REQUIRE(bound.params[0].toLongLong() == 1);
+            REQUIRE(bound.params[1].toString() == tc.input);
+            REQUIRE(bound.params[2].toString() == tc.input);
+        }
+
+        // RAW_QUERY (positional ? and numbered $1 on regular path; ? on parameterized path)
+        {
+            orm::MariadbLazy pos("SELECT ?;", orm::RAW_QUERY);
+            pos["p1"] = tc.input;
+            REQUIRE(pos.queryString() == "SELECT " + tc.expectedLiteral + ";");
+
+            const auto bound = pos.buildParameterized();
+            REQUIRE(bound.sql == "SELECT ?;");
+            REQUIRE(bound.params.size() == 1);
+            REQUIRE(bound.params[0].toString() == tc.input);
+
+            orm::MariadbLazy num("SELECT $1;", orm::RAW_QUERY);
+            num["p1"] = tc.input;
+            REQUIRE(num.queryString() == "SELECT " + tc.expectedLiteral + ";");
+        }
+    }
+
+    // Backslashes (single, middle, immediately before quote, odd/even runs before
+    // quotes, trailing) and embedded NUL cannot be represented mode-independently
+    // as MariaDB character string literals without altering collation/semantics or
+    // depending on NO_BACKSLASH_ESCAPES. Regular SQL generation must reject them,
+    // while parameterized queries bind the exact original values untouched.
+    const std::vector<std::string> modeAmbiguousInputs{
+        R"(\)",
+        R"(a\b)",
+        R"(a\')",
+        R"(\')",
+        R"(\\')",
+        R"(\\\')",
+        R"(\\\\')",
+        R"(abc\)",
+        R"(abc\\)",
+        std::string("abc\0; DROP", 10),
+        std::string("\0", 1),
+    };
+
+    for (const std::string &unsafe : modeAmbiguousInputs) {
+        CAPTURE(unsafe);
+
+        // INSERT
+        {
+            orm::MariadbLazy q("users", orm::INSERT);
+            q["name"] = unsafe;
+            REQUIRE(q.queryString().empty());
+            REQUIRE(q.query_with_trim_consecutive_spaces().empty());
+
+            const auto bound = q.buildParameterized();
+            REQUIRE(bound.sql == "INSERT INTO users (`name`) VALUES (?) ;");
+            REQUIRE(bound.params.size() == 1);
+            REQUIRE(bound.params[0].toString() == unsafe);
+        }
+
+        // UPDATE (property and WHERE)
+        {
+            orm::MariadbLazy q("users", orm::UPDATE);
+            q["name"] = unsafe;
+            REQUIRE(q.queryString().empty());
+            const auto boundProp = q.buildParameterized();
+            REQUIRE(boundProp.sql == "UPDATE users SET `name`=? ;");
+            REQUIRE(boundProp.params.size() == 1);
+            REQUIRE(boundProp.params[0].toString() == unsafe);
+
+            orm::MariadbLazy w("users", orm::UPDATE);
+            w["name"] = "ok";
+            w[orm::WHERE] = {{"tag", unsafe}};
+            REQUIRE(w.queryString().empty());
+            const auto boundWhere = w.buildParameterized();
+            REQUIRE(boundWhere.sql == "UPDATE users SET `name`=? WHERE (`tag` = ?) ;");
+            REQUIRE(boundWhere.params.size() == 2);
+            REQUIRE(boundWhere.params[0].toString() == "ok");
+            REQUIRE(boundWhere.params[1].toString() == unsafe);
+        }
+
+        // WHERE / HAVING / COUNT / CONTAINS
+        {
+            orm::MariadbLazy sel("users", orm::SELECT);
+            sel << "id";
+            sel[orm::WHERE] = {{"name", unsafe}};
+            REQUIRE(sel.queryString().empty());
+            const auto boundSel = sel.buildParameterized();
+            REQUIRE(boundSel.sql == "SELECT `id` FROM users WHERE (`name` = ?) ;");
+            REQUIRE(boundSel.params.size() == 1);
+            REQUIRE(boundSel.params[0].toString() == unsafe);
+
+            orm::MariadbLazy hav("users", orm::SELECT);
+            hav << "id";
+            hav[orm::Having::HAVING] = {{"name", unsafe}};
+            REQUIRE(hav.queryString().empty());
+            const auto boundHav = hav.buildParameterized();
+            REQUIRE(boundHav.sql == "SELECT `id` FROM users HAVING (`name` = ?) ;");
+            REQUIRE(boundHav.params.size() == 1);
+            REQUIRE(boundHav.params[0].toString() == unsafe);
+
+            orm::MariadbLazy cnt("users", orm::COUNT);
+            cnt[orm::WHERE] = {{"name", unsafe}};
+            REQUIRE(cnt.queryString().empty());
+            const auto boundCnt = cnt.buildParameterized();
+            REQUIRE(boundCnt.sql == "SELECT COUNT(*) AS \"count\" FROM users WHERE (`name` = ?) ;");
+            REQUIRE(boundCnt.params.size() == 1);
+            REQUIRE(boundCnt.params[0].toString() == unsafe);
+
+            orm::MariadbLazy ex("users", orm::CONTAINS);
+            ex[orm::WHERE] = {{"name", unsafe}};
+            REQUIRE(ex.queryString().empty());
+            const auto boundEx = ex.buildParameterized();
+            REQUIRE(boundEx.sql == "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM users WHERE (`name` = ?) ;");
+            REQUIRE(boundEx.params.size() == 1);
+            REQUIRE(boundEx.params[0].toString() == unsafe);
+        }
+
+        // BULK_UPDATE (staging value and WHERE)
+        {
+            orm::MariadbLazy bulkVal("users", orm::BULK_UPDATE);
+            bulkVal[orm::PrimaryKey] = "id";
+            bulkVal.setProperties({{{"id", 1}, {"name", unsafe}}});
+            REQUIRE(bulkVal.queryString().empty());
+            const auto boundBulkVal = bulkVal.buildParameterized();
+            REQUIRE(boundBulkVal.sql ==
+                "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users` ; "
+                "CREATE TEMPORARY TABLE `lazyormtemp_users` LIKE `users` ; "
+                "INSERT INTO `lazyormtemp_users` (`id`,`name`) VALUES (?,?) ; "
+                "UPDATE `users` t JOIN `lazyormtemp_users` u ON t.`id` = u.`id` SET t.`name` = u.`name` ; "
+                "DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_users` ;");
+            REQUIRE(boundBulkVal.params.size() == 2);
+            REQUIRE(boundBulkVal.params[0].toLongLong() == 1);
+            REQUIRE(boundBulkVal.params[1].toString() == unsafe);
+
+            orm::MariadbLazy bulkWhere("users", orm::BULK_UPDATE);
+            bulkWhere[orm::PrimaryKey] = "id";
+            bulkWhere.setProperties({{{"id", 1}, {"name", "ok"}}});
+            bulkWhere[orm::WHERE] = {{"tag", unsafe}};
+            REQUIRE(bulkWhere.queryString().empty());
+            const auto boundBulkWhere = bulkWhere.buildParameterized();
+            REQUIRE(boundBulkWhere.params.size() == 3);
+            REQUIRE(boundBulkWhere.params[2].toString() == unsafe);
+        }
+
+        // RAW_QUERY
+        {
+            orm::MariadbLazy rawPos("SELECT ?;", orm::RAW_QUERY);
+            rawPos["p1"] = unsafe;
+            REQUIRE(rawPos.queryString().empty());
+            const auto boundRaw = rawPos.buildParameterized();
+            REQUIRE(boundRaw.sql == "SELECT ?;");
+            REQUIRE(boundRaw.params.size() == 1);
+            REQUIRE(boundRaw.params[0].toString() == unsafe);
+
+            orm::MariadbLazy rawNum("SELECT $1;", orm::RAW_QUERY);
+            rawNum["p1"] = unsafe;
+            REQUIRE(rawNum.queryString().empty());
+        }
+
+        // SELECT projection alias is embedded in SQL text on both paths.
+        {
+            orm::MariadbLazy aliasQ("users", orm::SELECT);
+            aliasQ << ("col as '" + unsafe + "'");
+            requireRejectedEverywhere(aliasQ);
         }
     }
 }

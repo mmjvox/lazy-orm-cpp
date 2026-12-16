@@ -627,10 +627,15 @@ The client's binding API determines any additional lifetime requirements.
   unquoted via raw markers. `RAW_QUERY` SQL text is trusted caller SQL, while
   `RAW_QUERY` values are always bound, including strings with raw-marker
   prefixes.
-- In regular `queryString()` SQL, string literals are escaped per dialect:
-  MariaDB escapes `\`, `'`, and `\0` (`\\`, `\'`, `\0`), whereas PostgreSQL
-  (`standard_conforming_strings = on`) and SQLite double `'` to `''`, keep `\`
-  literal, and reject embedded `\0` bytes.
+- In regular `queryString()` SQL, all three dialects double `'` to `''` and
+  reject embedded `\0` bytes. PostgreSQL (`standard_conforming_strings = on`)
+  and SQLite keep `\` literal inside `'...'`. On MariaDB, string values and
+  projection aliases containing `\` or `\0` are rejected on the regular
+  `queryString()` path (returning an empty string) because any `'...'` literal
+  with `\` depends on whether `NO_BACKSLASH_ESCAPES` is enabled, while
+  hex/`CHAR()`/`CAST` alternatives alter binary collation/encoding or fail in
+  literal-only SQL positions; use `buildParameterized()` to bind strings
+  containing `\` or `\0` safely as `?` parameters.
 - Invalid query composition, rejected bulk input, an unsupported query type, or
   an invalid raw-placeholder contract returns `{}`: empty `sql` and `params`.
   Check `sql.empty()` before execution. No separate error message is provided.

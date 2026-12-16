@@ -79,7 +79,7 @@ TEST_CASE( "Bulk UPDATE associates values with their columns and escapes data", 
     // are rendered per row, and each value keeps the column of its own row.
     REQUIRE( Catch::trim(lazyOrm.query_with_trim_consecutive_spaces()) == R"(DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_items`; )"
                                            "\n" R"(CREATE TEMPORARY TABLE `lazyormtemp_items` LIKE `items`; )"
-                                           "\n" R"(INSERT INTO `lazyormtemp_items` (`flag`,`id`,`price`,`stock`,`title`) VALUES (false,'1','9.5',NULL,'O\'Brien'),(true,'2','3','7','plain') ; )"
+                                           "\n" R"(INSERT INTO `lazyormtemp_items` (`flag`,`id`,`price`,`stock`,`title`) VALUES (false,'1','9.5',NULL,'O''Brien'),(true,'2','3','7','plain') ; )"
                                            "\n" R"(UPDATE `items` t JOIN `lazyormtemp_items` u ON t.`id` = u.`id` SET t.`flag` = u.`flag`,t.`price` = u.`price`,t.`stock` = u.`stock`,t.`title` = u.`title` ; )"
                                            "\n" R"(DROP TEMPORARY TABLE IF EXISTS `lazyormtemp_items`;)"
             );
