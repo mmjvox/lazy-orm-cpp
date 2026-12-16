@@ -28,52 +28,18 @@ std::string FilteringAbstractLazy::filterStr(Filters f) const
 
 const std::string FilteringAbstractLazy::setBackTickForOrderType(DbVariant var) const
 {
-    const auto &lowercaseArg = var.toLowerString();
-
-    const auto descPos = lowercaseArg.rfind("[desc]");
-    if(lowercaseArg.ends_with("[desc]")){
-        return DbVariant(var.toString().substr(0, descPos)).setBackTick().append(" DESC");
-    }
-
-    const auto ascPos = lowercaseArg.rfind("[asc]");
-    if(lowercaseArg.ends_with("[asc]")){
-        return DbVariant(var.toString().substr(0, ascPos)).setBackTick().append(" ASC");
-    }
-
-    if(mOrderByType==ORDERBY_DESC){
-       return var.setBackTick().append(" DESC");
-    }
-
-    if(mOrderByType==ORDERBY_ASC){
-      return  var.setBackTick().append(" ASC");
-    }
-
-    return var.setBackTick();
+    bool ok = true;
+    const std::string rendered = SqlComposition::quoteOrderIdentifier(
+        var, SqlComposition::Dialect::MariaDB, mOrderByType, &ok);
+    return ok ? rendered : std::string{};
 }
 
 const std::string FilteringAbstractLazy::setDoubleQuoteForOrderType(DbVariant var) const
 {
-    const auto &lowercaseArg = var.toLowerString();
-
-    const auto descPos = lowercaseArg.rfind("[desc]");
-    if(lowercaseArg.ends_with("[desc]")){
-        return DbVariant(var.toString().substr(0, descPos)).setDoubleQuote().append(" DESC");
-    }
-
-    const auto ascPos = lowercaseArg.rfind("[asc]");
-    if(lowercaseArg.ends_with("[asc]")){
-        return DbVariant(var.toString().substr(0, ascPos)).setDoubleQuote().append(" ASC");
-    }
-
-    if(mOrderByType==ORDERBY_DESC){
-       return var.setDoubleQuote().append(" DESC");
-    }
-
-    if(mOrderByType==ORDERBY_ASC){
-      return  var.setDoubleQuote().append(" ASC");
-    }
-
-    return var.setDoubleQuote();
+    bool ok = true;
+    const std::string rendered = SqlComposition::quoteOrderIdentifier(
+        var, SqlComposition::Dialect::PostgreSQL, mOrderByType, &ok);
+    return ok ? rendered : std::string{};
 }
 
 std::string FilteringAbstractLazy::filter_conditions() const
@@ -276,24 +242,35 @@ std::string FilteringAbstractLazy::string_join(const std::string &delimiter, con
   size_t size = container.size();
   std::string output;
   for(size_t i = 0; i < size; ++i) {
-        if (container[i].trim().empty()) {
+        if (container[i].typeName() == "string" && container[i].trim().empty() &&
+            !SqlComposition::containsNullByte(container[i].toString())) {
             continue;
+        }
+        std::string item;
+        if(setQuote==GroupType){
+            bool ok = true;
+            item = SqlComposition::quoteIdentifier(
+                container[i], SqlComposition::Dialect::MariaDB, false, true, false, &ok);
+            if (!ok || item.empty()) {
+                return {};
+            }
+        }
+        else if(setQuote==OrderType){
+            item = setBackTickForOrderType(container[i]);
+            if (item.empty()) {
+                return {};
+            }
+        }
+        else if(setQuote==LimitType){
+            item = container[i].toString();
+        }
+        else {
+            item = container[i].toString();
         }
         if (!output.empty()) {
             output.append(delimiter);
         }
-        if(setQuote==GroupType){
-            output.append(container[i].setBackTick());
-        }
-        else if(setQuote==OrderType){
-            output.append(setBackTickForOrderType(container[i]));
-        }
-        else if(setQuote==LimitType){
-            output.append(container[i].toString());
-        }
-        else {
-            output.append(container[i].toString());
-        }
+        output.append(item);
   }
   return output;
 }

@@ -788,9 +788,11 @@ lazyOrm.setProperties({{"name", "raw"}, {"id", 12}});
 `queryString()` substitutes resolved parameter values directly into the SQL
 text:
 
-- **Quoting and wildcard/`[no']` rules**: Ordinary values are formatted with
-  `DbVariant::setQuote()` (strings are single-quoted and escaped, booleans
-  render as `true`/`false`, `"null"` / `std::monostate{}` render as `NULL`).
+- **Quoting and wildcard/`[no']` rules**: Ordinary values in `queryString()`
+  use dialect-aware literal quoting (MariaDB escapes `\`, `'`, and `\0` as
+  `\\`, `\'`, `\0`; PostgreSQL and SQLite double `'` to `''`, keep `\` literal,
+  and reject embedded `\0` bytes) while retaining `DbVariant::setQuote()`
+  conversion semantics (`true`/`false`, `"null"` / `std::monostate{}` -> `NULL`).
   An ordinary keyed parameter whose value is `"*"` (e.g. `{{"col", "*"}}`)
   is quoted as `'*'`. Unquoted wildcard/raw SQL rendering is preserved only for
   intentional shorthand `"*"` (`lazyOrm << "*"` / `setProperties({"*"})`) or

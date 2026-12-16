@@ -176,34 +176,10 @@ void WhereFilter::makeNested()
 
 std::string WhereFilter::string_join(const std::string &delimiter, const std::vector<DbVariant> &container) const
 {
-    if(container.size()==1){
-        return container[0].toString();
-    }
-
-    if(container.size()==2){
-        const bool isNull = FilterSql::nullOperand(container[1]);
-        return container[0].setBackTick() + (isNull ? " IS NULL" : " = " + container[1].setQuote());
-    }
-
-    if(container.size()==3){
-        const auto value = FilterSql::value(container[2]);
-        return container[0].setBackTick() + " " + container[1].toString() + " " + value;
-    }
-
-    if(container.size()==5 && container[1].toLowerString()=="between"){
-        return container[0].setBackTick() + " " + container[1].toString() + " " + FilterSql::value(container[2]) + " " + container[3].toString() + " " + FilterSql::value(container[4]);
-    }
-
-    size_t size = container.size();
-    size_t endPos = container.size()-1;
-    std::string output;
-    for(size_t i = 0; i < size; ++i) {
-        output.append(container[i].toString());
-        if(i!=endPos){
-            output.append(delimiter);
-        }
-    }
-    return output;
+    (void)delimiter;
+    bool ok = true;
+    const std::string rendered = FilterSql::condition(container, SqlComposition::Dialect::MariaDB, {}, &ok);
+    return ok ? rendered : std::string{};
 }
 
 }

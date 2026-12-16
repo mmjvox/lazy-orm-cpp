@@ -30,21 +30,21 @@ std::string SqliteFilteringLazy::orderbyString() const
         return {};
     }
 
-    std::string retStr(" ORDER BY ");
-
-    std::visit([&retStr, this](auto&& arg) {
+    std::string body;
+    std::visit([&body, this](auto&& arg) {
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-            retStr.append(string_join(",",arg, QuoteFor::OrderType));
+            body = string_join(",", arg, QuoteFor::OrderType);
         }
         else if constexpr (std::is_same_v<T, DbVariant>) {
-            retStr.append(setBackTickForOrderType(arg));
+            body = setBackTickForOrderType(arg);
         }
     }, mOrderConditions);
 
-    retStr.append(" ");
-
-    return retStr;
+    if (body.empty()) {
+        return {};
+    }
+    return " ORDER BY " + body + " ";
 }
 
 std::string SqliteFilteringLazy::limitString() const
@@ -88,21 +88,25 @@ std::string SqliteFilteringLazy::groupString() const
         return {};
     }
 
-    std::string retStr(" GROUP BY ");
-
-    std::visit([&retStr, this](auto&& arg) {
+    std::string body;
+    std::visit([&body, this](auto&& arg) {
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-            retStr.append(string_join(",",arg, QuoteFor::GroupType));
+            body = string_join(",", arg, QuoteFor::GroupType);
         }
         else if constexpr (std::is_same_v<T, DbVariant>) {
-            retStr.append(arg.setBackTick());
+            bool ok = true;
+            body = SqlComposition::quoteIdentifier(arg, SqlComposition::Dialect::SQLite, false, true, false, &ok);
+            if (!ok) {
+                body.clear();
+            }
         }
     }, mGroupConditions);
 
-    retStr.append(" ");
-
-    return retStr;
+    if (body.empty()) {
+        return {};
+    }
+    return " GROUP BY " + body + " ";
 }
 
 SqliteFilteringLazy::SqliteFilteringLazy(const FilteringAbstractLazy &abstractLaz)

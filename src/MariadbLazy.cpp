@@ -51,8 +51,12 @@ std::string MariadbLazy::insert_query() const
 
   for(const auto &[key, value] : mProperties)
   {
-    keys.push_back(key.setBackTick());
-    values.push_back(FilterSql::value(value));
+    bool ok = true;
+    const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, false, false, false, &ok);
+    const auto v = FilterSql::value(value, SqlComposition::Dialect::MariaDB, &ok);
+    if (!ok) return {};
+    keys.push_back(k);
+    values.push_back(v);
   }
 
   std::string queryString;
@@ -70,18 +74,17 @@ std::string MariadbLazy::select_query() const
     std::vector<DbVariant> keys;
     for(const auto &[key, value] : mProperties)
     {
-      if(key.toString()=="*")
-      {
-        keys.push_back(key);
-      }
-      else
-      {
-        keys.push_back(key.setBackTick());
-      }
+      (void)value;
+      bool ok = true;
+      const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, true, true, false, &ok);
+      if (!ok) return {};
+      keys.push_back(k);
     }
 
     if(!mCounts.empty()){
-        for(const auto &countItem : count_queries()){
+        const auto counts = count_queries();
+        if (counts.size() != mCounts.size()) return {};
+        for(const auto &countItem : counts){
             keys.push_back(countItem);
         }
     }
@@ -91,9 +94,17 @@ std::string MariadbLazy::select_query() const
     queryString.append(string_join(",",keys));
     queryString.append(" FROM ");
     queryString.append(mTabeName);
-    SqlComposition::append(queryString, mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto whereSql = mWhereFilter.toString();
+        if (whereSql.empty()) return {};
+        SqlComposition::append(queryString, whereSql);
+    }
     SqlComposition::append(queryString, mFilter.groupString());
-    SqlComposition::append(queryString, mHavingFilter.toString());
+    if (!mHavingFilter.empty()) {
+        const auto havingSql = mHavingFilter.toString();
+        if (havingSql.empty()) return {};
+        SqlComposition::append(queryString, havingSql);
+    }
     SqlComposition::append(queryString, mFilter.orderbyString());
     SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
@@ -105,7 +116,11 @@ std::string MariadbLazy::update_query() const
     std::vector<std::string> updates;
     for(const auto &[key, value] : mProperties)
     {
-      updates.push_back(key.setBackTick()+"="+FilterSql::value(value));
+      bool ok = true;
+      const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, false, false, false, &ok);
+      const auto v = FilterSql::value(value, SqlComposition::Dialect::MariaDB, &ok);
+      if (!ok) return {};
+      updates.push_back(k + "=" + v);
     }
 
     std::string queryString;
@@ -114,7 +129,11 @@ std::string MariadbLazy::update_query() const
     queryString.append(" SET ");
     queryString.append(string_join(",",updates));
     queryString.append(" ");
-    SqlComposition::append(queryString, mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto whereSql = mWhereFilter.toString();
+        if (whereSql.empty()) return {};
+        SqlComposition::append(queryString, whereSql);
+    }
     SqlComposition::append(queryString, mFilter.orderbyString());
     SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
@@ -127,7 +146,11 @@ std::string MariadbLazy::delete_query() const
     queryString = "DELETE FROM ";
     queryString.append(mTabeName);
     queryString.append(" ");
-    SqlComposition::append(queryString, mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto whereSql = mWhereFilter.toString();
+        if (whereSql.empty()) return {};
+        SqlComposition::append(queryString, whereSql);
+    }
     SqlComposition::append(queryString, mFilter.orderbyString());
     SqlComposition::append(queryString, mFilter.limitString());
     SqlComposition::append(queryString, " ;");
@@ -147,7 +170,11 @@ std::string MariadbLazy::bulk_insert_query() const
 
   for(const auto &[key, value] : firstRow)
   {
-    keys.push_back(key.setBackTick());
+    (void)value;
+    bool ok = true;
+    const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, false, false, false, &ok);
+    if (!ok) return {};
+    keys.push_back(k);
   }
 
   for(const auto &mapItem : mBatchProperties)
@@ -155,7 +182,11 @@ std::string MariadbLazy::bulk_insert_query() const
     std::vector<std::string> rowValues;
     for(const auto &[key, value] : mapItem)
     {
-        rowValues.push_back(FilterSql::value(value));
+        (void)key;
+        bool ok = true;
+        const auto v = FilterSql::value(value, SqlComposition::Dialect::MariaDB, &ok);
+        if (!ok) return {};
+        rowValues.push_back(v);
     }
     values.push_back("("+string_join(",",rowValues)+")");
   }
@@ -180,8 +211,12 @@ std::string MariadbLazy::insert_update_query() const
     {
       continue;
     }
-    keys.push_back(key.setBackTick());
-    values.push_back(FilterSql::value(value));
+    bool ok = true;
+    const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, false, false, false, &ok);
+    const auto v = FilterSql::value(value, SqlComposition::Dialect::MariaDB, &ok);
+    if (!ok) return {};
+    keys.push_back(k);
+    values.push_back(v);
   }
 
   std::vector<std::string> updates;
@@ -189,7 +224,11 @@ std::string MariadbLazy::insert_update_query() const
   {
     if(key.isUpdate())
     {
-      updates.push_back(key.setBackTick()+"="+FilterSql::value(value));
+      bool ok = true;
+      const auto k = SqlComposition::quoteUpdateIdentifier(key, SqlComposition::Dialect::MariaDB, false, &ok);
+      const auto v = FilterSql::value(value, SqlComposition::Dialect::MariaDB, &ok);
+      if (!ok) return {};
+      updates.push_back(k + "=" + v);
     }
   }
 
@@ -214,8 +253,12 @@ std::string MariadbLazy::insert_ignore_query() const
 
   for(const auto &[key, value] : mProperties)
   {
-    keys.push_back(key.setBackTick());
-    values.push_back(FilterSql::value(value));
+    bool ok = true;
+    const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, false, false, false, &ok);
+    const auto v = FilterSql::value(value, SqlComposition::Dialect::MariaDB, &ok);
+    if (!ok) return {};
+    keys.push_back(k);
+    values.push_back(v);
   }
 
   std::string queryString;
@@ -257,7 +300,10 @@ std::string MariadbLazy::bulk_update_query() const
         std::vector<std::string> rowValues;
         for(const auto &[key, value] : row)
         {
-            rowValues.push_back(bulkUpdateValue(value));
+            (void)key;
+            const auto rendered = bulkUpdateValue(value);
+            if (rendered.empty()) return {};
+            rowValues.push_back(rendered);
         }
         rows.push_back("("+string_join(",",rowValues)+")");
     }
@@ -279,7 +325,9 @@ std::string MariadbLazy::bulk_update_query() const
     }
     else
     {
-        updateQuery.append(bulkUpdateWhereString("t", " WHERE ", BackTick));
+        const auto whereSql = bulkUpdateWhereString("t", " WHERE ", BackTick);
+        if (whereSql.empty()) return {};
+        updateQuery.append(whereSql);
     }
     updateQuery.append(";");
 

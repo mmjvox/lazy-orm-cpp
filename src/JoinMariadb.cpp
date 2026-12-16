@@ -14,14 +14,23 @@ std::string JoinMariadb::propertiesToJoinedString(const LazyOrm &lazyOrm) const
     for(const auto &[key, value] : lazyOrm.properties())
     {
         const auto text = key.toString();
-        if (key.trim().empty()) return {};
+        if (key.trim().empty() || SqlComposition::containsNullByte(text)) return {};
         if (text.starts_with("[func]") || text.starts_with("[no']") || text.starts_with("[no`]")) {
             if (DbVariant(key.toCleanString()).trim().empty()) return {};
-            keys.push_back(key.setBackTick());
-        } else if (text.find(" as ") != std::string::npos || text.find(" -> ") != std::string::npos) {
-            keys.push_back(tableName + key.setBackTick());
+            bool ok = true;
+            const auto quoted = SqlComposition::quoteIdentifier(
+                key, SqlComposition::Dialect::MariaDB, false, true, false, &ok);
+            if (!ok || quoted.empty()) return {};
+            keys.push_back(quoted);
+        } else if (DbVariant(text).toLowerString().find(" as ") != std::string::npos ||
+                   text.find(" -> ") != std::string::npos) {
+            bool ok = true;
+            const auto quoted = SqlComposition::quoteIdentifier(
+                key, SqlComposition::Dialect::MariaDB, true, false, false, &ok);
+            if (!ok || quoted.empty()) return {};
+            keys.push_back(tableName + quoted);
         } else if (!text.empty()) {
-            const auto identifier = SqlComposition::mariaIdentifier(text);
+            const auto identifier = SqlComposition::mariaIdentifier(text, true);
             if (identifier.empty()) {
                 return {};
             }

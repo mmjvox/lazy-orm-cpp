@@ -5,6 +5,26 @@
 
 namespace LazyOrm
 {
+namespace {
+class SqliteWhereFilter : public WhereFilter {
+public:
+    explicit SqliteWhereFilter(const WhereFilter &filter) : WhereFilter(filter) {}
+private:
+    std::string string_join(const std::string &delimiter, const std::vector<DbVariant> &container) const override {
+        (void)delimiter;
+        bool ok = true;
+        const std::string rendered = FilterSql::condition(container, SqlComposition::Dialect::SQLite, {}, &ok);
+        return ok ? rendered : std::string{};
+    }
+};
+
+class SqliteHavingFilter : public SqliteWhereFilter {
+public:
+    explicit SqliteHavingFilter(const WhereFilter &filter) : SqliteWhereFilter(filter) {}
+private:
+    std::string leadingString() const override { return " HAVING "; }
+};
+}
 
 SqliteLazy::SqliteLazy()
 {
@@ -52,8 +72,12 @@ std::string SqliteLazy::insert_query() const
 
   for(const auto &[key, value] : mProperties)
   {
-    keys.push_back(key.setBackTick());
-    values.push_back(FilterSql::value(value));
+    bool ok = true;
+    const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::SQLite, false, false, false, &ok);
+    const auto v = FilterSql::value(value, SqlComposition::Dialect::SQLite, &ok);
+    if (!ok) return {};
+    keys.push_back(k);
+    values.push_back(v);
   }
 
   std::string queryString;
@@ -71,18 +95,17 @@ std::string SqliteLazy::select_query() const
     std::vector<DbVariant> keys;
     for(const auto &[key, value] : mProperties)
     {
-      if(key.toString()=="*")
-      {
-        keys.push_back(key);
-      }
-      else
-      {
-        keys.push_back(key.setBackTick());
-      }
+      (void)value;
+      bool ok = true;
+      const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::SQLite, true, true, false, &ok);
+      if (!ok) return {};
+      keys.push_back(k);
     }
 
     if(!mCounts.empty()){
-        for(const auto &countItem : count_queries()){
+        const auto counts = count_queries();
+        if (counts.size() != mCounts.size()) return {};
+        for(const auto &countItem : counts){
             keys.push_back(countItem);
         }
     }
@@ -92,9 +115,17 @@ std::string SqliteLazy::select_query() const
     queryString.append(string_join(",",keys));
     queryString.append(" FROM ");
     queryString.append(mTabeName);
-    SqlComposition::append(queryString, mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto whereSql = SqliteWhereFilter(mWhereFilter).toString();
+        if (whereSql.empty()) return {};
+        SqlComposition::append(queryString, whereSql);
+    }
     SqlComposition::append(queryString, mFilter.groupString());
-    SqlComposition::append(queryString, mHavingFilter.toString());
+    if (!mHavingFilter.empty()) {
+        const auto havingSql = SqliteHavingFilter(mHavingFilter).toString();
+        if (havingSql.empty()) return {};
+        SqlComposition::append(queryString, havingSql);
+    }
     SqlComposition::append(queryString, mFilter.orderbyString());
     SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
@@ -106,7 +137,11 @@ std::string SqliteLazy::update_query() const
     std::vector<std::string> updates;
     for(const auto &[key, value] : mProperties)
     {
-      updates.push_back(key.setBackTick()+"="+FilterSql::value(value));
+      bool ok = true;
+      const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::SQLite, false, false, false, &ok);
+      const auto v = FilterSql::value(value, SqlComposition::Dialect::SQLite, &ok);
+      if (!ok) return {};
+      updates.push_back(k + "=" + v);
     }
 
     std::string queryString;
@@ -115,7 +150,11 @@ std::string SqliteLazy::update_query() const
     queryString.append(" SET ");
     queryString.append(string_join(",",updates));
     queryString.append(" ");
-    SqlComposition::append(queryString, mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto whereSql = SqliteWhereFilter(mWhereFilter).toString();
+        if (whereSql.empty()) return {};
+        SqlComposition::append(queryString, whereSql);
+    }
     SqlComposition::append(queryString, mFilter.orderbyString());
     SqlComposition::append(queryString, mFilter.limitString());
     queryString.append(";");
@@ -128,7 +167,11 @@ std::string SqliteLazy::delete_query() const
     queryString = "DELETE FROM ";
     queryString.append(mTabeName);
     queryString.append(" ");
-    SqlComposition::append(queryString, mWhereFilter.toString());
+    if (!mWhereFilter.empty()) {
+        const auto whereSql = SqliteWhereFilter(mWhereFilter).toString();
+        if (whereSql.empty()) return {};
+        SqlComposition::append(queryString, whereSql);
+    }
     SqlComposition::append(queryString, mFilter.orderbyString());
     SqlComposition::append(queryString, mFilter.limitString());
     SqlComposition::append(queryString, " ;");
@@ -148,7 +191,11 @@ std::string SqliteLazy::bulk_insert_query() const
 
   for(const auto &[key, value] : firstRow)
   {
-    keys.push_back(key.setBackTick());
+    (void)value;
+    bool ok = true;
+    const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::SQLite, false, false, false, &ok);
+    if (!ok) return {};
+    keys.push_back(k);
   }
 
   for(const auto &mapItem : mBatchProperties)
@@ -156,7 +203,11 @@ std::string SqliteLazy::bulk_insert_query() const
     std::vector<std::string> rowValues;
     for(const auto &[key, value] : mapItem)
     {
-        rowValues.push_back(FilterSql::value(value));
+      (void)key;
+      bool ok = true;
+      const auto v = FilterSql::value(value, SqlComposition::Dialect::SQLite, &ok);
+      if (!ok) return {};
+      rowValues.push_back(v);
     }
     values.push_back("("+string_join(",",rowValues)+")");
   }
@@ -186,8 +237,12 @@ std::string SqliteLazy::insert_update_query() const
         {
             continue;
         }
-        keys.push_back(key.setBackTick());
-        values.push_back(FilterSql::value(value));
+        bool ok = true;
+        const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::SQLite, false, false, false, &ok);
+        const auto v = FilterSql::value(value, SqlComposition::Dialect::SQLite, &ok);
+        if (!ok) return {};
+        keys.push_back(k);
+        values.push_back(v);
     }
 
     std::vector<std::string> updates;
@@ -195,7 +250,11 @@ std::string SqliteLazy::insert_update_query() const
     {
         if(key.isUpdate())
         {
-            updates.push_back(key.setBackTick()+"="+FilterSql::value(value));
+            bool ok = true;
+            const auto k = SqlComposition::quoteUpdateIdentifier(key, SqlComposition::Dialect::SQLite, false, &ok);
+            const auto v = FilterSql::value(value, SqlComposition::Dialect::SQLite, &ok);
+            if (!ok) return {};
+            updates.push_back(k + "=" + v);
         }
     }
 
@@ -207,7 +266,15 @@ std::string SqliteLazy::insert_update_query() const
     queryString.append(" ("+string_join(",",values)+") ");
     if(!updates.empty() && !mUniqueKeys.empty())
     {
-        queryString.append("ON CONFLICT ("+ string_join(",",mUniqueKeys, QuoteType::BackTick) +") DO UPDATE SET ");
+        std::vector<std::string> conflictColumns;
+        for (const auto &uk : mUniqueKeys) {
+            bool ok = true;
+            const auto quoted = SqlComposition::quoteIdentifier(
+                DbVariant(uk), SqlComposition::Dialect::SQLite, false, false, false, &ok);
+            if (!ok) return {};
+            conflictColumns.push_back(quoted);
+        }
+        queryString.append("ON CONFLICT ("+ string_join(",", conflictColumns) +") DO UPDATE SET ");
         queryString.append(string_join(",",updates));
     }
     queryString.append(";");
@@ -220,8 +287,12 @@ std::string SqliteLazy::insert_ignore_query() const
 
     for(const auto &[key, value] : mProperties)
     {
-        keys.push_back(key.setDoubleQuote());
-        values.push_back(FilterSql::value(value));
+        bool ok = true;
+        const auto k = SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::SQLite, false, false, true, &ok);
+        const auto v = FilterSql::value(value, SqlComposition::Dialect::SQLite, &ok);
+        if (!ok) return {};
+        keys.push_back(k);
+        values.push_back(v);
     }
 
     std::string queryString;
@@ -259,7 +330,10 @@ std::string SqliteLazy::bulk_update_query() const
         std::vector<std::string> rowValues;
         for(const auto &[key, value] : row)
         {
-            rowValues.push_back(bulkUpdateValue(value));
+            (void)key;
+            const auto rendered = bulkUpdateValue(value);
+            if (rendered.empty()) return {};
+            rowValues.push_back(rendered);
         }
         rows.push_back("("+string_join(",",rowValues)+")");
     }
@@ -287,7 +361,9 @@ std::string SqliteLazy::bulk_update_query() const
     }
     else
     {
-        updateQuery.append(bulkUpdateWhereString("", " AND ", BackTick));
+        const auto whereSql = bulkUpdateWhereString("", " AND ", BackTick);
+        if (whereSql.empty()) return {};
+        updateQuery.append(whereSql);
     }
     updateQuery.append(";");
 

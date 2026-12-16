@@ -56,18 +56,110 @@ void AbstractLazy::setTabeName(const std::string &name)
   mTabeName = name;
 }
 
+namespace {
+
+SqlComposition::Dialect toCompositionDialect(AbstractLazy::ParameterDialect dialect)
+{
+    switch (dialect) {
+    case AbstractLazy::ParameterDialect::PostgreSQL:
+        return SqlComposition::Dialect::PostgreSQL;
+    case AbstractLazy::ParameterDialect::SQLite:
+        return SqlComposition::Dialect::SQLite;
+    case AbstractLazy::ParameterDialect::MariaDB:
+    default:
+        return SqlComposition::Dialect::MariaDB;
+    }
+}
+
+bool filterStructurallyValid(const WhereFilter &filter, SqlComposition::Dialect dialect)
+{
+    bool ok = true;
+    const std::string rendered = FilterSql::render(filter, [&](const auto &items) -> std::string {
+        if (items.size() == 1) {
+            if (items[0].isList()) {
+                ok = false;
+                return {};
+            }
+            const std::string raw = items[0].toString();
+            if (SqlComposition::containsNullByte(raw)) {
+                ok = false;
+                return {};
+            }
+            return raw;
+        }
+        if (items.size() == 2) {
+            SqlComposition::quoteIdentifier(items[0], dialect, false, true, false, &ok);
+            if (!ok || items[1].isList()) {
+                ok = false;
+                return {};
+            }
+            return "ok";
+        }
+        if (items.size() == 3) {
+            bool opValid = true;
+            const std::string op = FilterSql::collapseWhitespace(items[1], &opValid);
+            const std::string lowerOp = FilterSql::toLowerAscii(op);
+            if (!opValid || !FilterSql::isValidWhereOperator(lowerOp)) {
+                ok = false;
+                return {};
+            }
+            SqlComposition::quoteIdentifier(items[0], dialect, false, true, false, &ok);
+            if (!ok) {
+                return {};
+            }
+            if (items[2].isList()) {
+                if (lowerOp != "in" && lowerOp != "not in") {
+                    ok = false;
+                    return {};
+                }
+                for (const auto &elem : items[2].toList()) {
+                    if (elem.isList()) {
+                        ok = false;
+                        return {};
+                    }
+                }
+            }
+            return "ok";
+        }
+        if (items.size() == 5) {
+            bool op1Valid = true;
+            bool op2Valid = true;
+            const std::string lowerOp1 = FilterSql::toLowerAscii(FilterSql::collapseWhitespace(items[1], &op1Valid));
+            const std::string lowerOp2 = FilterSql::toLowerAscii(FilterSql::collapseWhitespace(items[3], &op2Valid));
+            if (!op1Valid || !op2Valid ||
+                (lowerOp1 != "between" && lowerOp1 != "not between") ||
+                lowerOp2 != "and") {
+                ok = false;
+                return {};
+            }
+            SqlComposition::quoteIdentifier(items[0], dialect, false, true, false, &ok);
+            if (!ok || items[2].isList() || items[4].isList()) {
+                ok = false;
+                return {};
+            }
+            return "ok";
+        }
+        ok = false;
+        return {};
+    }, false, false, &ok);
+    return ok && !rendered.empty();
+}
+
+} // namespace
+
 bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
 {
     if (dialect != ParameterDialect::MariaDB && dialect != ParameterDialect::PostgreSQL &&
         dialect != ParameterDialect::SQLite) return false;
+    const auto compDialect = toCompositionDialect(dialect);
     const bool readsWhere = mQueryType == SELECT || mQueryType == SELECT_DISTINCT ||
         mQueryType == UPDATE || mQueryType == DELETE || mQueryType == COUNT ||
         mQueryType == CONTAINS || mQueryType == BULK_UPDATE;
-    if (readsWhere && !mWhereFilter.empty() && mWhereFilter.toString().empty()) {
+    if (readsWhere && !mWhereFilter.empty() && !filterStructurallyValid(mWhereFilter, compDialect)) {
         return false;
     }
     if ((mQueryType == SELECT || mQueryType == SELECT_DISTINCT) &&
-        !mHavingFilter.empty() && mHavingFilter.toString().empty()) {
+        !mHavingFilter.empty() && !filterStructurallyValid(mHavingFilter, compDialect)) {
         return false;
     }
     if (mQueryType == BULK_UPDATE) {
@@ -79,24 +171,99 @@ bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
     if (mQueryType == RAW_QUERY || mQueryType == UNDEFINED || mQueryType == INIT) {
         return true;
     }
-    if (DbVariant(mTabeName).trim().empty()) {
+    std::string schema, table;
+    if (!SqlComposition::parseTableIdentifier(mTabeName, schema, table)) {
         return false;
     }
     if (mQueryType == SELECT || mQueryType == SELECT_DISTINCT) {
-        return (!mProperties.empty() || !mCounts.empty()) &&
-               SqlComposition::limit(getFilter().limitConditions()).valid;
+        if (mProperties.empty() && mCounts.empty()) {
+            return false;
+        }
+        if (!SqlComposition::limit(getFilter().limitConditions()).valid) {
+            return false;
+        }
+        if (!getFilter().orderConditions().empty() && getFilter().orderByString().empty()) {
+            return false;
+        }
+        if (!getFilter().groupConditions().empty() && getFilter().groupByString().empty()) {
+            return false;
+        }
+        for (const auto &[key, value] : mProperties) {
+            (void)value;
+            bool ok = true;
+            SqlComposition::quoteIdentifier(key, compDialect, true, true, false, &ok);
+            if (!ok) {
+                return false;
+            }
+        }
+        const std::string distinct = "[DISTINCT]";
+        for (const auto &countItem : mCounts) {
+            bool ok = true;
+            if (countItem.startsWith(distinct)) {
+                const std::string inner = countItem.toString().substr(distinct.size());
+                SqlComposition::quoteIdentifier(DbVariant(inner), compDialect, true, true, false, &ok);
+            } else {
+                SqlComposition::quoteIdentifier(countItem, compDialect, true, true, false, &ok);
+            }
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
     if (mQueryType != UPDATE && mQueryType != DELETE) {
-        if ((mQueryType == INSERT || mQueryType == INSERT_IGNORE || mQueryType == INSERT_UPDATE) &&
-            dialect != ParameterDialect::MariaDB) {
-            return std::any_of(mProperties.begin(), mProperties.end(), [this](const auto &property) {
-                return mQueryType != INSERT_UPDATE || !property.first.isUpdate();
-            });
+        if (mQueryType == INSERT || mQueryType == INSERT_IGNORE || mQueryType == INSERT_UPDATE) {
+            if (dialect != ParameterDialect::MariaDB) {
+                const bool hasInsertable = std::any_of(mProperties.begin(), mProperties.end(), [this](const auto &property) {
+                    return mQueryType != INSERT_UPDATE || !property.first.isUpdate();
+                });
+                if (!hasInsertable) {
+                    return false;
+                }
+            }
+            if (dialect == ParameterDialect::PostgreSQL &&
+                (mQueryType == INSERT || mQueryType == INSERT_IGNORE) &&
+                !mPrimaryKey.empty() &&
+                !SqlComposition::isValidIdentifierComponent(mPrimaryKey)) {
+                return false;
+            }
+            if (mQueryType == INSERT_UPDATE && dialect != ParameterDialect::MariaDB) {
+                for (const auto &uniqueKey : mUniqueKeys) {
+                    bool ok = true;
+                    SqlComposition::quoteIdentifier(DbVariant(uniqueKey), compDialect, false, false, false, &ok);
+                    if (!ok) {
+                        return false;
+                    }
+                }
+            }
+            for (const auto &[key, value] : mProperties) {
+                bool ok = true;
+                if (mQueryType == INSERT_UPDATE) {
+                    SqlComposition::quoteUpdateIdentifier(key, compDialect, false, &ok);
+                } else {
+                    SqlComposition::quoteIdentifier(key, compDialect, false, false, false, &ok);
+                }
+                if (!ok || value.isList()) {
+                    return false;
+                }
+            }
         }
         return true;
     }
     if ((mQueryType == UPDATE && mProperties.empty()) ||
         !getFilter().groupConditions().empty() || !mHavingFilter.empty()) {
+        return false;
+    }
+    if (mQueryType == UPDATE) {
+        for (const auto &[key, value] : mProperties) {
+            bool ok = true;
+            SqlComposition::quoteIdentifier(key, compDialect, false, false, false, &ok);
+            if (!ok || value.isList()) {
+                return false;
+            }
+        }
+    }
+    if (!getFilter().orderConditions().empty() && getFilter().orderByString().empty()) {
         return false;
     }
     const auto limit = SqlComposition::limit(getFilter().limitConditions());
@@ -269,58 +436,14 @@ namespace {
 
 bool isValidBulkIdentifierComponent(const std::string &component)
 {
-    if(component.empty())
-    {
-        return false;
-    }
-    const unsigned char first = static_cast<unsigned char>(component.front());
-    if(!(std::isalpha(first) || first == '_'))
-    {
-        return false;
-    }
-    return std::all_of(component.begin() + 1, component.end(), [](unsigned char ch){
-        return std::isalnum(ch) || ch == '_';
-    });
+    return SqlComposition::isValidIdentifierComponent(component);
 }
 
 bool parseBulkTableIdentifier(const std::string &tableName,
                               std::string &schema,
                               std::string &table)
 {
-    schema.clear();
-    table.clear();
-    if(tableName.empty())
-    {
-        return false;
-    }
-
-    const size_t dot = tableName.find('.');
-    if(dot == std::string::npos)
-    {
-        if(!isValidBulkIdentifierComponent(tableName))
-        {
-            return false;
-        }
-        table = tableName;
-        return true;
-    }
-
-    // Support at most one schema qualifier: schema.table.
-    if(tableName.find('.', dot + 1) != std::string::npos)
-    {
-        return false;
-    }
-
-    const std::string schemaPart = tableName.substr(0, dot);
-    const std::string tablePart = tableName.substr(dot + 1);
-    if(!isValidBulkIdentifierComponent(schemaPart) || !isValidBulkIdentifierComponent(tablePart))
-    {
-        return false;
-    }
-
-    schema = schemaPart;
-    table = tablePart;
-    return true;
+    return SqlComposition::parseTableIdentifier(tableName, schema, table);
 }
 
 std::string quoteBulkComponent(const std::string &component, int quoteType)
@@ -475,36 +598,6 @@ bool isValidBulkWhere(const WhereFilter &filter)
     }
 
     return true;
-}
-
-std::string escapeBulkSingleQuotes(const std::string &in)
-{
-    std::string out;
-    out.reserve(in.size());
-    size_t bsRun = 0;
-    for(char ch : in)
-    {
-        if(ch == '\\')
-        {
-            out.push_back('\\');
-            ++bsRun;
-        }
-        else if(ch == '\'')
-        {
-            if(bsRun % 2 == 0)
-            {
-                out.push_back('\\');
-            }
-            out.push_back('\'');
-            bsRun = 0;
-        }
-        else
-        {
-            out.push_back(ch);
-            bsRun = 0;
-        }
-    }
-    return out;
 }
 
 // Primary-key contract for Bulk UPDATE:
@@ -705,7 +798,13 @@ bool AbstractLazy::bulkInsertRowsValid() const
     columnNames.reserve(firstRow.size());
     for(const auto &[key, value] : firstRow)
     {
-        columnNames.push_back(key.toCleanString());
+        bool ok = true;
+        SqlComposition::quoteIdentifier(key, SqlComposition::Dialect::MariaDB, false, false, false, &ok);
+        if(!ok || value.isList())
+        {
+            return false;
+        }
+        columnNames.push_back(key.toString());
     }
 
     for(const auto &row : mBatchProperties)
@@ -718,7 +817,7 @@ bool AbstractLazy::bulkInsertRowsValid() const
         auto column = columnNames.begin();
         for(const auto &[key, value] : row)
         {
-            if(column == columnNames.end() || key.toCleanString() != *column)
+            if(column == columnNames.end() || key.toString() != *column || value.isList())
             {
                 return false;
             }
@@ -781,105 +880,31 @@ std::string AbstractLazy::bulkUpdateTargetRef(QuoteType quote) const
 
 std::string AbstractLazy::bulkUpdateValue(const DbVariant &value) const
 {
-    const std::string type = value.typeName();
-    if(type.empty())
-    {
-        return "NULL";
-    }
-    if(type == "string")
-    {
-        return "'" + escapeBulkSingleQuotes(value.toString()) + "'";
-    }
-    if(type == "boolean")
-    {
-        return value.toBool() ? "true" : "false";
-    }
-    return value.setQuote();
-}
-
-namespace {
-
-enum class BulkIdentifierQuote { None, Double, BackTick };
-
-std::string bulkUpdateIdentifier(const DbVariant &identifier, const std::string &alias,
-                                 BulkIdentifierQuote quote)
-{
-    std::string quoted;
-    switch (quote) {
-    case BulkIdentifierQuote::Double:
-        quoted = identifier.setDoubleQuote();
-        break;
-    case BulkIdentifierQuote::BackTick:
-        quoted = identifier.setBackTick();
-        break;
-    default:
-        quoted = identifier.toString();
-        break;
-    }
-    return alias.empty() ? quoted : alias + "." + quoted;
-}
-
-// Mirrors WhereFilter::string_join() but qualifies identifiers with `alias`.
-std::string bulkUpdateCondition(const std::vector<DbVariant> &container, const std::string &alias,
-                                BulkIdentifierQuote quote)
-{
-    if(container.size()==1){
-        return container[0].toString();
-    }
-
-    if(container.size()==2){
-        const bool isNull = FilterSql::nullOperand(container[1]);
-        return bulkUpdateIdentifier(container[0], alias, quote) +
-            (isNull ? " IS NULL" : " = " + FilterSql::value(container[1]));
-    }
-
-    if(container.size()==3){
-        return bulkUpdateIdentifier(container[0], alias, quote) + " " + container[1].toString() + " " + FilterSql::value(container[2]);
-    }
-
-    if(container.size()==5 && container[1].toLowerString()=="between"){
-        return bulkUpdateIdentifier(container[0], alias, quote) + " " + container[1].toString() + " " + FilterSql::value(container[2]) + " " + container[3].toString() + " " + FilterSql::value(container[4]);
-    }
-
-    size_t size = container.size();
-    size_t endPos = container.size()-1;
-    std::string output;
-    for(size_t i = 0; i < size; ++i) {
-        output.append(container[i].toString());
-        if(i!=endPos){
-            output.append(" ");
-        }
-    }
-    return output;
-}
-
+    bool ok = true;
+    const std::string rendered = SqlComposition::quoteValue(
+        value, toCompositionDialect(rawQueryDialect()), true, false, &ok);
+    return ok ? rendered : std::string{};
 }
 
 std::string AbstractLazy::bulkUpdateWhereString(const std::string &alias,
                                                 const std::string &leading,
                                                 QuoteType quote) const
 {
+    (void)quote;
     if(mWhereFilter.empty())
     {
         return {};
     }
 
-    BulkIdentifierQuote identifierQuote = BulkIdentifierQuote::None;
-    switch (quote) {
-    case DoubleQuote:
-        identifierQuote = BulkIdentifierQuote::Double;
-        break;
-    case BackTick:
-        identifierQuote = BulkIdentifierQuote::BackTick;
-        break;
-    default:
-        break;
-    }
-
+    const auto dialect = toCompositionDialect(rawQueryDialect());
+    bool ok = true;
     const auto body = FilterSql::render(mWhereFilter, [&](const auto &items) {
-        return bulkUpdateCondition(items, alias, identifierQuote);
-    }, true);
-    return body.empty() ? "" : leading + body + " ";
+        return FilterSql::condition(items, dialect, alias, &ok);
+    }, true, false, &ok);
+    if (!ok || body.empty()) {
+        return {};
+    }
+    return leading + body + " ";
 }
 
 
@@ -943,6 +968,16 @@ std::string AbstractLazy::raw_query() const {
         std::any_of(scanResult.tokens.begin(), scanResult.tokens.end(),
             [](const RawQuery::PlaceholderToken &token) { return token.numbered; });
 
+    const auto compDialect = toCompositionDialect(rawQueryDialect());
+    const auto renderRawParam = [&](const RawQuery::ResolvedParameter &parameter, bool &ok) -> std::string {
+        if (parameter.fromShorthand &&
+            parameter.value.typeName() == "string" &&
+            parameter.value.toString() == "*") {
+            return "*";
+        }
+        return SqlComposition::quoteValue(parameter.value, compDialect, false, true, &ok);
+    };
+
     if (numberedMode) {
         if (!RawQuery::numberedContractSatisfied(scanResult, params.size())) {
             return {};
@@ -951,8 +986,13 @@ std::string AbstractLazy::raw_query() const {
         oss.exceptions(std::ios::badbit | std::ios::failbit);
         size_t last = 0;
         for (const auto &token : scanResult.tokens) {
+            bool ok = true;
+            const std::string rendered = renderRawParam(params[token.index - 1], ok);
+            if (!ok) {
+                return {};
+            }
             oss << mTabeName.substr(last, token.position - last);
-            oss << RawQuery::renderParameter(params[token.index - 1]);
+            oss << rendered;
             last = token.position + token.length;
         }
         oss << mTabeName.substr(last);
@@ -967,8 +1007,13 @@ std::string AbstractLazy::raw_query() const {
     size_t last = 0;
     size_t index = 0;
     for (const auto &token : scanResult.tokens) {
+        bool ok = true;
+        const std::string rendered = renderRawParam(params[index++], ok);
+        if (!ok) {
+            return {};
+        }
         oss << mTabeName.substr(last, token.position - last);
-        oss << RawQuery::renderParameter(params[index++]);
+        oss << rendered;
         last = token.position + token.length;
     }
     oss << mTabeName.substr(last);
@@ -1150,14 +1195,22 @@ std::string AbstractLazy::query_with_trim_consecutive_spaces() const
 std::list<std::string> AbstractLazy::count_queries() const
 {
     const std::string distinct = "[DISTINCT]";
+    const auto compDialect = toCompositionDialect(rawQueryDialect());
 
     std::list<std::string> list;
     for(const auto &countItem : mCounts){
+        bool ok = true;
         if(countItem.startsWith(distinct)){
             DbVariant newCountItem = countItem.toString().substr(distinct.size());
-            list.push_back( "COUNT(DISTINCT "+newCountItem.setBackTick()+")" );
+            const std::string quoted = SqlComposition::quoteIdentifier(
+                newCountItem, compDialect, true, true, false, &ok);
+            if (!ok || quoted.empty()) return {};
+            list.push_back( "COUNT(DISTINCT " + quoted + ")" );
         } else {
-            list.push_back( "COUNT("+countItem.setBackTick()+")" );
+            const std::string quoted = SqlComposition::quoteIdentifier(
+                countItem, compDialect, true, true, false, &ok);
+            if (!ok || quoted.empty()) return {};
+            list.push_back( "COUNT(" + quoted + ")" );
         }
     }
     return list;

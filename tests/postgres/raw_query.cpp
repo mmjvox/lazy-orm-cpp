@@ -159,7 +159,7 @@ TEST_CASE("postgres raw query renders value types with DbVariant conversion rule
     });
 
     REQUIRE( Catch::trim(lazyOrm.queryString(LazyOrm::LazyOrm::Postgres)) ==
-             R"(SELECT true, '1.5', NULL, 'O\'Brien';)" );
+             R"(SELECT true, '1.5', NULL, 'O''Brien';)" );
 }
 
 TEST_CASE("postgres raw query enforces gap-free numbered placeholders", "[Lazy_raw_query][postgres]")

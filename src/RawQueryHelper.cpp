@@ -60,6 +60,7 @@ ScanResult scan(const std::string &sql, Dialect dialect)
 {
     ScanResult result;
     if ((dialect != Dialect::PostgreSQL && dialect != Dialect::MariaDB && dialect != Dialect::SQLite) ||
+        sql.find('\0') != std::string::npos ||
         sql.find_first_not_of(" \t\r\n\f\v") == std::string::npos) {
         result.valid = false;
         return result;

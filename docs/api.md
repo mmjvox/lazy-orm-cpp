@@ -616,12 +616,21 @@ The client's binding API determines any additional lifetime requirements.
   structured queries retain the legacy string sentinels: case-insensitive
   `"null"`, `"true"`, and `"false"` become null/boolean operands. `BULK_UPDATE`
   retains typed string cells, and `RAW_QUERY` retains the supplied values.
-- In structured queries, identifiers, operators, raw conditions, and explicit
-  `[no']` / ``[no`]`` SQL fragments are not bound. Non-numeric LIMIT expressions
-  also remain SQL text. These fragments must be appropriate for the chosen
-  backend and trusted by the caller. Parameterization does not validate arbitrary
-  SQL fragments. `RAW_QUERY` values are always bound, including strings with
-  these prefixes.
+- In structured queries, raw condition fragments, `[func]` expressions,
+  explicit `[no']` / ``[no`]`` SQL fragments, and arithmetic LIMIT expressions
+  are not bound and must come from trusted caller code. Table names (`table` or
+  `schema.table`), PostgreSQL `PrimaryKey` (`RETURNING`), `WHERE`/`HAVING`
+  comparison operators and `BETWEEN ... AND ...` connectives, and `LIMIT`
+  expressions are structurally validated; embedded quote delimiters in quoted
+  identifiers are escaped, and write-column keys (`INSERT`, `UPDATE`,
+  `BULK_INSERT`, `UniqueKeys`) are always quoted as identifiers rather than
+  unquoted via raw markers. `RAW_QUERY` SQL text is trusted caller SQL, while
+  `RAW_QUERY` values are always bound, including strings with raw-marker
+  prefixes.
+- In regular `queryString()` SQL, string literals are escaped per dialect:
+  MariaDB escapes `\`, `'`, and `\0` (`\\`, `\'`, `\0`), whereas PostgreSQL
+  (`standard_conforming_strings = on`) and SQLite double `'` to `''`, keep `\`
+  literal, and reject embedded `\0` bytes.
 - Invalid query composition, rejected bulk input, an unsupported query type, or
   an invalid raw-placeholder contract returns `{}`: empty `sql` and `params`.
   Check `sql.empty()` before execution. No separate error message is provided.
@@ -810,6 +819,10 @@ single entry, including a comma string, has the same meaning as a scalar.
 `"3,7"` means offset 3 and count 7 on MariaDB and SQLite, count 3 and offset 7
 on PostgreSQL. The legacy three-token `{{3, ",", 7}}` uses offset first on
 MariaDB only. Numeric arguments are bound in rendered LIMIT/OFFSET order.
+Non-integer LIMIT strings are restricted to arithmetic expressions over digits,
+whitespace, `+`, `-`, `*`, `/`, `%`, and balanced parentheses (without SQL
+comments or keywords); booleans, floats, blobs, lists, and arbitrary SQL text
+are rejected.
 
 **Example:**
 ```cpp
@@ -1034,9 +1047,15 @@ LazyOrm::HavingFilter hf = {{"[func]COUNT(*)", ">", 2}};
   is parenthesized when combined or negated; a standalone raw filter remains
   verbatim. Raw fragments and explicit `[no']`/``[no`]`` value expressions do not
   add parameters. SQL syntax inside raw fragments is the caller's responsibility.
-- Ordinary identifiers are quoted, even if they look like functions. Use the
-  `[func]` identifier marker for expressions such as `[func]COUNT(*)`. PostgreSQL
-  uses double quotes; MariaDB and SQLite use backticks, including in HAVING.
+- Ordinary identifiers are quoted with dialect quote doubling, even if they look
+  like functions. Use the `[func]` identifier marker for expressions such as
+  `[func]COUNT(*)`. PostgreSQL uses double quotes; MariaDB and SQLite use
+  backticks, including in HAVING. Three-element conditions validate the operator
+  against the supported comparison/predicate set (`=`, `!=`, `<>`, `<`, `<=`,
+  `>`, `>=`, `<=>`, `IS [NOT]`, `[NOT] IN`, `[NOT] LIKE`, `[NOT] ILIKE`,
+  `[NOT] SIMILAR TO`, `[NOT] REGEXP`, `[NOT] RLIKE`, `[NOT] GLOB`,
+  `[NOT] MATCH`), five-element conditions require `[NOT] BETWEEN ... AND ...`,
+  and invalid arities or invalid non-empty operands fail the entire filter.
 - The existing case-insensitive string sentinels `"NULL"`, `"true"`, and
   `"false"` retain their SQL meanings. `"NULL text"`, `"NOT"`, and the empty
   string remain ordinary string values. Two-element NULL comparisons use

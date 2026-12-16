@@ -343,9 +343,21 @@ in the source. Base container operations can bypass schema handling.
   IN and NOT IN expand lists in order. Empty lists have no portable rewrite.
   MariaDB and SQLite accept numbered raw substitution only on the regular
   path. See the [placeholder contract](api.md#raw_query-parameters).
-- **Deferred to Phase 8.** Escaping, identifier handling, raw expressions,
-  scanner assumptions and trust boundaries require a separate SQL security
-  review. This audit checks public composition and generation behavior only.
+- **Phase 8 SQL security & validation hardening.** Regular `queryString()`
+  literal escaping now uses `''` doubling without backslash escapes or embedded
+  `\0` bytes on PostgreSQL (`standard_conforming_strings=on`) and SQLite, and
+  `\\`/`\'`/`\0` escaping on MariaDB (fixing backslash-quote breakouts such as
+  `\'` and trailing `\`, which previously broke string literals on all three
+  dialects; `'O\'Brien'` assertions on PostgreSQL and SQLite were updated to
+  `'O''Brien'`). Structured queries now validate table names (`table` /
+  `schema.table`), PostgreSQL `PrimaryKey` (`RETURNING`), `UniqueKeys`,
+  `WHERE`/`HAVING` operators, `BETWEEN ... AND ...` connectives and arities,
+  `LIMIT` arithmetic/integer operands, and non-blank `ORDER BY`/`GROUP BY`
+  items, escape embedded quote characters inside identifiers and aliases, reject
+  `DbList` outside `IN`/`NOT IN`, reject embedded `\0` in identifiers and
+  `RAW_QUERY` SQL, and remove `[no']`/`[no`]`/`*` table bypasses in
+  `JoinMariadb`. Raw SQL fragments (`RAW_QUERY` text, 1-element `WhereFilter`/
+  `HavingFilter`, `[func]`, `[no']`, `[no`]`) remain trusted caller SQL.
 
 No existing signature, data member, virtual slot, enum value or base class
 was removed or changed. The additional overloads affect overload resolution.

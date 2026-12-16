@@ -30,21 +30,21 @@ std::string PostgreFilteringLazy::orderbyString() const
         return {};
     }
 
-    std::string retStr(" ORDER BY ");
-
-    std::visit([&retStr, this](auto&& arg) {
+    std::string body;
+    std::visit([&body, this](auto&& arg) {
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-            retStr.append(string_join(",",arg, QuoteFor::OrderType));
+            body = string_join(",", arg, QuoteFor::OrderType);
         }
         else if constexpr (std::is_same_v<T, DbVariant>) {
-            retStr.append(setDoubleQuoteForOrderType(arg));
+            body = setDoubleQuoteForOrderType(arg);
         }
     }, mOrderConditions);
 
-    retStr.append(" ");
-
-    return retStr;
+    if (body.empty()) {
+        return {};
+    }
+    return " ORDER BY " + body + " ";
 }
 
 std::string PostgreFilteringLazy::limitString() const
@@ -81,21 +81,25 @@ std::string PostgreFilteringLazy::groupString() const
         return {};
     }
 
-    std::string retStr(" GROUP BY ");
-
-    std::visit([&retStr, this](auto&& arg) {
+    std::string body;
+    std::visit([&body, this](auto&& arg) {
         using T = std::decay_t<decltype(arg)>;
         if constexpr (std::is_same_v<T, std::vector<DbVariant>>) {
-            retStr.append(string_join(",",arg, QuoteFor::GroupType));
+            body = string_join(",", arg, QuoteFor::GroupType);
         }
         else if constexpr (std::is_same_v<T, DbVariant>) {
-            retStr.append(arg.setDoubleQuote());
+            bool ok = true;
+            body = SqlComposition::quoteIdentifier(arg, SqlComposition::Dialect::PostgreSQL, false, true, false, &ok);
+            if (!ok) {
+                body.clear();
+            }
         }
     }, mGroupConditions);
 
-    retStr.append(" ");
-
-    return retStr;
+    if (body.empty()) {
+        return {};
+    }
+    return " GROUP BY " + body + " ";
 }
 
 PostgreFilteringLazy::PostgreFilteringLazy(const FilteringAbstractLazy &abstractLaz)
@@ -113,24 +117,35 @@ std::string PostgreFilteringLazy::string_join(const std::string &delimiter, cons
   size_t size = container.size();
   std::string output;
   for(size_t i = 0; i < size; ++i) {
-        if (container[i].trim().empty()) {
+        if (container[i].typeName() == "string" && container[i].trim().empty() &&
+            !SqlComposition::containsNullByte(container[i].toString())) {
             continue;
+        }
+        std::string item;
+        if(setQuote==GroupType){
+            bool ok = true;
+            item = SqlComposition::quoteIdentifier(
+                container[i], SqlComposition::Dialect::PostgreSQL, false, true, false, &ok);
+            if (!ok || item.empty()) {
+                return {};
+            }
+        }
+        else if(setQuote==OrderType){
+            item = setDoubleQuoteForOrderType(container[i]);
+            if (item.empty()) {
+                return {};
+            }
+        }
+        else if(setQuote==LimitType){
+            item = container[i].toString();
+        }
+        else {
+            item = container[i].toString();
         }
         if (!output.empty()) {
             output.append(delimiter);
         }
-        if(setQuote==GroupType){
-            output.append(container[i].setDoubleQuote());
-        }
-        else if(setQuote==OrderType){
-            output.append(setDoubleQuoteForOrderType(container[i]));
-        }
-        else if(setQuote==LimitType){
-            output.append(container[i].toString());
-        }
-        else {
-            output.append(container[i].toString());
-        }
+        output.append(item);
   }
   return output;
 }
