@@ -344,17 +344,18 @@ in the source. Base container operations can bypass schema handling.
   MariaDB and SQLite accept numbered raw substitution only on the regular
   path. See the [placeholder contract](api.md#raw_query-parameters).
 - **Phase 8 & 8.1 SQL security & validation hardening.** Regular `queryString()`
-  literal escaping uses `''` doubling without backslash escapes or embedded
-  `\0` bytes on all three dialects (`'O\'Brien'` assertions were updated to
-  `'O''Brien'`). PostgreSQL (`standard_conforming_strings=on`) and SQLite
-  keep `\` literal inside `'...'`. On MariaDB, regular `queryString()` SQL
-  additionally rejects string values and projection aliases containing `\` or
-  `\0` (returning an empty string) so generated literals behave identically under
-  both default backslash-escape mode and `NO_BACKSLASH_ESCAPES` without
-  switching to binary hex/`CHAR()` values or `CAST` expressions that alter
-  collation/encoding or fail in literal-only SQL positions; use
-  `buildParameterized()` to bind strings containing `\` or `\0` as `?`
-  parameters. Structured queries now validate table names (`table` /
+  literal escaping routes both `string` and `BlobType` values through `''`
+  doubling without backslash escapes or embedded `\0` bytes on all three
+  dialects (`'O\'Brien'` assertions were updated to `'O''Brien'`). PostgreSQL
+  (`standard_conforming_strings=on`) and SQLite keep `\` literal inside `'...'`.
+  On MariaDB, regular `queryString()` SQL additionally rejects `string` values,
+  `BlobType` values, and projection aliases containing `\` or `\0` (returning
+  empty SQL) so generated literals behave identically under both default
+  backslash-escape mode and `NO_BACKSLASH_ESCAPES` without switching to binary
+  hex/`CHAR()` values or `CAST` expressions that alter collation/encoding or
+  fail in literal-only SQL positions; use `buildParameterized()` to bind
+  `string` and `BlobType` values containing `\` or `\0` as `?` parameters
+  without altering their contents. Structured queries now validate table names (`table` /
   `schema.table`), PostgreSQL `PrimaryKey` (`RETURNING`), `UniqueKeys`,
   `WHERE`/`HAVING` operators, `BETWEEN ... AND ...` connectives and arities,
   `LIMIT` arithmetic/integer operands, and non-blank `ORDER BY`/`GROUP BY`

@@ -627,15 +627,18 @@ The client's binding API determines any additional lifetime requirements.
   unquoted via raw markers. `RAW_QUERY` SQL text is trusted caller SQL, while
   `RAW_QUERY` values are always bound, including strings with raw-marker
   prefixes.
-- In regular `queryString()` SQL, all three dialects double `'` to `''` and
-  reject embedded `\0` bytes. PostgreSQL (`standard_conforming_strings = on`)
-  and SQLite keep `\` literal inside `'...'`. On MariaDB, string values and
-  projection aliases containing `\` or `\0` are rejected on the regular
-  `queryString()` path (returning an empty string) because any `'...'` literal
-  with `\` depends on whether `NO_BACKSLASH_ESCAPES` is enabled, while
-  hex/`CHAR()`/`CAST` alternatives alter binary collation/encoding or fail in
-  literal-only SQL positions; use `buildParameterized()` to bind strings
-  containing `\` or `\0` safely as `?` parameters.
+- In regular `queryString()` SQL, both `string` and `BlobType` values are routed
+  through literal quoting: all three dialects double `'` to `''` and reject
+  embedded `\0` bytes, while PostgreSQL (`standard_conforming_strings = on`)
+  and SQLite keep `\` literal inside `'...'`. On MariaDB, regular
+  `queryString()` SQL rejects `string` values, `BlobType` values, and
+  projection aliases containing `\` or embedded `\0` bytes (returning empty
+  SQL) to avoid SQL-mode-dependent literal interpretation (`NO_BACKSLASH_ESCAPES`)
+  and unintended binary/collation or encoding semantic changes from
+  hex/`CHAR()`/`CAST` alternatives (which also fail in literal-only SQL
+  positions); use `buildParameterized()` to bind `string` and `BlobType`
+  values containing `\` or `\0` safely as `?` parameters without altering
+  their contents.
 - Invalid query composition, rejected bulk input, an unsupported query type, or
   an invalid raw-placeholder contract returns `{}`: empty `sql` and `params`.
   Check `sql.empty()` before execution. No separate error message is provided.

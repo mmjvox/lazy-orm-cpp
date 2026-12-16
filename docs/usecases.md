@@ -788,15 +788,19 @@ lazyOrm.setProperties({{"name", "raw"}, {"id", 12}});
 `queryString()` substitutes resolved parameter values directly into the SQL
 text:
 
-- **Quoting and wildcard/`[no']` rules**: Ordinary values in `queryString()`
-  use dialect-aware literal quoting: all three dialects double `'` to `''` and
-  reject embedded `\0` bytes; PostgreSQL (`standard_conforming_strings = on`)
-  and SQLite keep `\` literal inside `'...'`, whereas MariaDB rejects `\` in
-  regular `queryString()` literals (returning an empty string) so generated
-  literals do not depend on `NO_BACKSLASH_ESCAPES` (use `buildParameterized()`
-  to bind backslashes or `\0` safely as `?` parameters). `DbVariant::setQuote()`
-  conversion semantics (`true`/`false`, `"null"` / `std::monostate{}` -> `NULL`)
-  are retained.
+- **Quoting and wildcard/`[no']` rules**: Ordinary `string` and `BlobType`
+  values in `queryString()` are routed through dialect-aware literal quoting:
+  all three dialects double `'` to `''` and reject embedded `\0` bytes;
+  PostgreSQL (`standard_conforming_strings = on`) and SQLite keep `\` literal
+  inside `'...'`, whereas MariaDB rejects `string` and `BlobType` values
+  containing `\` or embedded `\0` bytes in regular `queryString()` SQL
+  (producing empty SQL) to avoid SQL-mode-dependent literal interpretation
+  (`NO_BACKSLASH_ESCAPES`) and unintended binary/collation semantic changes. Use
+  `buildParameterized()` to bind `string` or `BlobType` values containing `\`
+  or `\0` as `?` parameters without modifying their contents.
+  `DbVariant::setQuote()` conversion semantics (`true`/`false`, `"null"` /
+  `std::monostate{}` -> `NULL`) are retained (`BlobType` values never trigger
+  string sentinels or raw markers).
   An ordinary keyed parameter whose value is `"*"` (e.g. `{{"col", "*"}}`)
   is quoted as `'*'`. Unquoted wildcard/raw SQL rendering is preserved only for
   intentional shorthand `"*"` (`lazyOrm << "*"` / `setProperties({"*"})`) or
@@ -876,10 +880,11 @@ connection):
 - MariaDB/MySQL scanning of caller-provided `RAW_QUERY` SQL assumes default SQL
   mode (backslash escapes enabled in `'...'` and `"..."`); server modes
   `NO_BACKSLASH_ESCAPES` and `ANSI_QUOTES` cannot be queried without a
-  connection. (Generated string literals in `queryString()` are independent of
+  connection. (Generated literals in `queryString()` are independent of
   `NO_BACKSLASH_ESCAPES` because MariaDB literal quoting doubles `'` to `''`
-  and rejects `\` and `\0`.) MariaDB versioned executable comments
-  (`/*! ... */`) are treated as block comments.
+  and rejects `string` and `BlobType` values containing `\` or `\0`, producing
+  empty SQL; `buildParameterized()` binds those values untouched.) MariaDB
+  versioned executable comments (`/*! ... */`) are treated as block comments.
 - In PostgreSQL, `?` is treated solely as an operator rather than a placeholder;
   a standalone stray `?` with zero parameters cannot be distinguished from
   operator syntax without schema/type information.
