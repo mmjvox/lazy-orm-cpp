@@ -21,9 +21,14 @@ inline std::string value(const DbVariant &input,
         return "NULL";
     }
     if (input.isList()) {
+        const auto list = input.toList();
+        if (list.empty() && dialect != SqlComposition::Dialect::SQLite) {
+            if (ok) *ok = false;
+            return {};
+        }
         std::string result = "(";
         bool first = true;
-        for (const auto &item : input.toList()) {
+        for (const auto &item : list) {
             if (!first) {
                 result += ",";
             }

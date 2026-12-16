@@ -112,7 +112,14 @@ bool filterStructurallyValid(const WhereFilter &filter, SqlComposition::Dialect 
                     ok = false;
                     return {};
                 }
-                for (const auto &elem : items[2].toList()) {
+                const auto list = items[2].toList();
+                // Empty IN()/NOT IN() is valid SQLite syntax, but a syntax error
+                // in MariaDB and PostgreSQL.
+                if (list.empty() && dialect != SqlComposition::Dialect::SQLite) {
+                    ok = false;
+                    return {};
+                }
+                for (const auto &elem : list) {
                     if (elem.isList()) {
                         ok = false;
                         return {};

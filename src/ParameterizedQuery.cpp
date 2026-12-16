@@ -169,8 +169,13 @@ class ParameterizedBuilder
                 return ident + " " + op + " NULL";
             }
             if ((lowerOp == "in" || lowerOp == "not in") && items[2].isList()) {
+                const auto list = items[2].toList();
+                if (list.empty() && mDialect != AbstractLazy::ParameterDialect::SQLite) {
+                    ok = false;
+                    return {};
+                }
                 std::vector<std::string> placeholders;
-                for (const auto &value : items[2].toList()) {
+                for (const auto &value : list) {
                     const std::string bound = operand(value, true, ok);
                     if (!ok) return {};
                     placeholders.push_back(bound);

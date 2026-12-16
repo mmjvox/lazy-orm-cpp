@@ -220,17 +220,70 @@ TEST_CASE("DbList handles empty IN/NOT IN lists and is rejected everywhere else"
     const orm::DbList emptyList{};
     const orm::DbList nestedList{1, orm::DbList{2, 3}};
 
-    // Empty DbList in IN / NOT IN across all three dialects.
-    for (const auto dbms : {orm::LazyOrm::MariaDB, orm::LazyOrm::Postgres, orm::LazyOrm::Sqlite3}) {
-        const bool pg = dbms == orm::LazyOrm::Postgres;
+    // Empty DbList in IN / NOT IN has no portable SQL rewrite:
+    // - MariaDB and PostgreSQL forbid empty `IN ()` / `NOT IN ()` syntax, so both
+    //   regular and parameterized paths reject empty lists on those dialects.
+    // - SQLite explicitly allows empty `IN ()` / `NOT IN ()` expression lists.
+    for (const std::string op : {"IN", "NOT IN"}) {
+        CAPTURE(op);
+        for (const bool useHaving : {false, true}) {
+            orm::MariadbLazy ma("items", orm::SELECT);
+            orm::PostgreLazy pg("items", orm::SELECT);
+            orm::SqliteLazy sq("items", orm::SELECT);
+            ma << "id"; pg << "id"; sq << "id";
+            if (useHaving) {
+                ma[orm::GROUPBY] = "id";
+                pg[orm::GROUPBY] = "id";
+                sq[orm::GROUPBY] = "id";
+                ma[orm::Having::HAVING] = {{"id", op, emptyList}};
+                pg[orm::Having::HAVING] = {{"id", op, emptyList}};
+                sq[orm::Having::HAVING] = {{"id", op, emptyList}};
+            } else {
+                ma[orm::WHERE] = {{"id", op, emptyList}};
+                pg[orm::WHERE] = {{"id", op, emptyList}};
+                sq[orm::WHERE] = {{"id", op, emptyList}};
+            }
+            requireRejectedEverywhere(ma);
+            requireRejectedEverywhere(pg);
+
+            const std::string clause = useHaving ? " GROUP BY `id` HAVING " : " WHERE ";
+            const std::string expectedSq = "SELECT `id` FROM items" + clause + "(`id` " + op + " ()) ;";
+            requireQuery(sq, false, expectedSq, expectedSq, {});
+        }
+    }
+
+    {
         orm::LazyOrm q;
         q[orm::SELECT] = "items";
         q << "id";
         q[orm::WHERE] = {{"id", "IN", emptyList}, {"AND"}, {"kind", "NOT IN", emptyList}};
-        REQUIRE(q.queryString(dbms) == dialectSql("SELECT `id` FROM items WHERE ((`id` IN ()) AND (`kind` NOT IN ())) ;", pg));
-        const auto bound = q.buildParameterized(dbms);
-        REQUIRE(bound.sql == dialectSql("SELECT `id` FROM items WHERE ((`id` IN ()) AND (`kind` NOT IN ())) ;", pg, true));
-        REQUIRE(bound.params.empty());
+        for (const auto dbms : {orm::LazyOrm::MariaDB, orm::LazyOrm::Postgres}) {
+            REQUIRE(q.queryString(dbms).empty());
+            REQUIRE(q.buildParameterized(dbms).sql.empty());
+            REQUIRE(q.buildParameterized(dbms).params.empty());
+        }
+        REQUIRE(q.queryString(orm::LazyOrm::Sqlite3) ==
+                "SELECT `id` FROM items WHERE ((`id` IN ()) AND (`kind` NOT IN ())) ;");
+        const auto sqBound = q.buildParameterized(orm::LazyOrm::Sqlite3);
+        REQUIRE(sqBound.sql ==
+                "SELECT `id` FROM items WHERE ((`id` IN ()) AND (`kind` NOT IN ())) ;");
+        REQUIRE(sqBound.params.empty());
+
+        // Non-empty DbList remains supported identically across all three dialects.
+        q[orm::WHERE].setWhereFilterVector({
+            orm::WhereFilter{{"id", "IN", list}},
+            orm::WhereFilter{"AND"},
+            orm::WhereFilter{{"kind", "NOT IN", list}},
+        });
+        for (const auto dbms : {orm::LazyOrm::MariaDB, orm::LazyOrm::Postgres, orm::LazyOrm::Sqlite3}) {
+            const bool pg = dbms == orm::LazyOrm::Postgres;
+            REQUIRE(q.queryString(dbms) == dialectSql(
+                "SELECT `id` FROM items WHERE (`id` IN (1,2)) AND (`kind` NOT IN (1,2)) ;", pg));
+            const auto bound = q.buildParameterized(dbms);
+            REQUIRE(bound.sql == dialectSql(
+                "SELECT `id` FROM items WHERE (`id` IN (?,?)) AND (`kind` NOT IN (?,?)) ;", pg, true));
+            REQUIRE(bound.params == std::vector<Value>{1, 2, 1, 2});
+        }
     }
 
     // Nested DbList inside IN / NOT IN is rejected across all dialects.

@@ -31,8 +31,11 @@ void requireEmptyEverywhere(const Query &query)
 TEST_CASE("INSERT and INSERT_IGNORE enforce dialect-specific quoting, RETURNING, and empty-row rules",
           "[regression][dialect][insert][insert_ignore]")
 {
-    // SQLite regular INSERT_IGNORE uses double quotes for column identifiers,
-    // whereas buildParameterized() uses backticks.
+    // SQLite accepts both double quotes and backticks for identifiers.
+    // By documented legacy contract (Phase 7/8), SqliteLazy::insert_ignore_query()
+    // keeps double quotes via forceDoubleQuote=true, while buildParameterized()
+    // and all other SQLite write operations (INSERT, UPDATE, INSERT_UPDATE,
+    // BULK_INSERT, BULK_UPDATE) use backticks; each path escapes its delimiter.
     {
         orm::SqliteLazy sqlite("users", orm::INSERT_IGNORE);
         sqlite.setProperties({{"id", 7}, {"name", "Lee"}});
@@ -42,6 +45,19 @@ TEST_CASE("INSERT and INSERT_IGNORE enforce dialect-specific quoting, RETURNING,
         REQUIRE(bound.params.size() == 2);
         REQUIRE(bound.params[0].toLongLong() == 7);
         REQUIRE(bound.params[1].toString() == "Lee");
+
+        orm::SqliteLazy quoted("users", orm::INSERT_IGNORE);
+        quoted["a\"b"] = 1;
+        quoted["c`d"] = 2;
+        REQUIRE(quoted.queryString() == R"(INSERT OR IGNORE INTO users ("a""b","c`d") VALUES ('1','2') ;)");
+        REQUIRE(quoted.buildParameterized().sql == "INSERT OR IGNORE INTO users (`a\"b`,`c``d`) VALUES (?,?) ;");
+
+        orm::SqliteLazy normalInsert("users", orm::INSERT);
+        normalInsert.setProperties({{"id", 7}, {"name", "Lee"}});
+        requireQuery(normalInsert, false,
+                     "INSERT INTO users (`id`,`name`) VALUES ('7','Lee') ;",
+                     "INSERT INTO users (`id`,`name`) VALUES (?,?) ;",
+                     {7, "Lee"});
     }
 
     // MariaDB regular INSERT_IGNORE uses backticks and INSERT IGNORE INTO.
