@@ -463,12 +463,12 @@ to the target table by the configured primary key.
 - Every batch row must contain the primary-key column; the primary key
   selects the target row and is never part of the `SET` assignments.
 - Every batch column name must be a valid `[A-Za-z_][A-Za-z0-9_]*`
-  identifier; raw-expression markers (`[no']`, `[no`]`, `[func]`,
+  identifier; raw-expression markers (`[no']`, `[no]`, `[func]`,
   `[update]`) and SQL fragments are rejected.
 - `std::monostate{}` represents SQL `NULL` in both regular and parameterized
   Bulk UPDATE; ordinary strings such as `"NULL"` remain string values
   (`'NULL'` in regular SQL and bound `"NULL"` in parameterized SQL).
-- Raw-expression markers (`[no']`, `[no`]`) in batch data values or Bulk
+- Raw-expression markers (`[no']`, `[no]`) in batch data values or Bulk
   UPDATE `WHERE` filters are rejected so values cannot bypass parameter
   binding.
 - NULL primary-key values (`std::monostate` or `"NULL"`) are rejected.
@@ -804,7 +804,7 @@ text:
   An ordinary keyed parameter whose value is `"*"` (e.g. `{{"col", "*"}}`)
   is quoted as `'*'`. Unquoted wildcard/raw SQL rendering is preserved only for
   intentional shorthand `"*"` (`lazyOrm << "*"` / `setProperties({"*"})`) or
-  explicit `"[no']"` / `"[no`]"` prefixes handled by `DbVariant::setQuote()`.
+  explicit `"[no']"` / `"[no]"` prefixes handled by `DbVariant::setQuote()`.
 - **Dialect placeholder conventions**:
   - **PostgreSQL** (`PostgreLazy` / `LazyOrm::Postgres`): uses numbered `$N`
     placeholders only (`1`-based). `?`, `?|`, and `?&` are treated as

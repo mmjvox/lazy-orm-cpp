@@ -29,7 +29,7 @@ All notable user-visible changes to LazyOrm-CPP since `v1.1.0` (`0bc9bb76c8951a2
 
 - **Dialect-aware literal escaping:** Regular `queryString()` routes `string` and `BlobType` values through `''` quote doubling without backslash escapes or embedded `\0` bytes across all three dialects.
 - **MariaDB regular SQL restrictions:** Regular `queryString()` on MariaDB rejects `string` values, `BlobType` values, and projection aliases containing `\` or embedded `\0` bytes so generated literals remain independent of `NO_BACKSLASH_ESCAPES`. Use `buildParameterized()` to bind `string` and `BlobType` payloads containing `\` or `\0` untouched.
-- **Structural and identifier validation:** Validated table names (`table` / `schema.table`), PostgreSQL `PrimaryKey` (`RETURNING`), `UniqueKeys`, `WHERE`/`HAVING` operators and `BETWEEN ... AND ...` connectives/arities, `LIMIT`/`OFFSET` operands, and `ORDER BY`/`GROUP BY` items; escaped embedded quote characters inside identifiers and aliases; removed `[no']`/`[no`]`/`*` table bypasses in `JoinMariadb`.
+- **Structural and identifier validation:** Validated table names (`table` / `schema.table`), PostgreSQL `PrimaryKey` (`RETURNING`), `UniqueKeys`, `WHERE`/`HAVING` operators and `BETWEEN ... AND ...` connectives/arities, `LIMIT`/`OFFSET` operands, and `ORDER BY`/`GROUP BY` items; escaped embedded quote characters inside identifiers and aliases; removed `[no']`/`[no]`/`*` table bypasses in `JoinMariadb`.
 - **Bulk UPDATE validation:** Rejected nonempty `LIMIT`, `ORDER BY`, `GROUP BY`, `HAVING`, raw `WHERE` fragments, invalid column identifiers, and duplicate or mixed-category primary keys.
 - **`DbList` restrictions:** Rejected `DbList` outside `IN`/`NOT IN` and in `RAW_QUERY` (both `queryString()` and `buildParameterized()`).
 - **Fail-closed behavior:** Invalid query construction or SQL generation returns empty SQL (`""` from `queryString()`, or `{}` with empty `sql` and `params` from `buildParameterized()`).
@@ -40,7 +40,7 @@ All notable user-visible changes to LazyOrm-CPP since `v1.1.0` (`0bc9bb76c8951a2
 - **Table-name API aliases:** The legacy misspelled methods `AbstractLazy::setTabeName()` and `AbstractLazy::tabeName()` remain available (un-deprecated) as compatibility aliases forwarding to `setTableName()` and `tableName()`.
 - **MariaDB literals:** Replace regular `queryString()` calls carrying `\` or `\0` in `string`/`BlobType` values with `buildParameterized()`.
 - **Fail-closed checks:** Always check `!sql.empty()` (or `parameterized.sql.empty()`) before executing generated SQL.
-- **Trusted raw SQL boundaries:** `RAW_QUERY` SQL text, 1-element `WhereFilter`/`HavingFilter` fragments, `[func]`, `[no']`/`[no`]`, and arithmetic/string `LIMIT` expressions are not bound and remain the caller's responsibility.
+- **Trusted raw SQL boundaries:** `RAW_QUERY` SQL text, 1-element `WhereFilter`/`HavingFilter` fragments, `[func]`, `[no']`/`[no]`, and arithmetic/string `LIMIT` expressions are not bound and remain the caller's responsibility.
 - **Execution and transactions:** Query builders and transaction classes generate SQL text only; callers are responsible for database execution, connection management, and rollback handling.
 - **Testing scope:** Automated tests verify SQL generation and CMake package consumption without executing queries against live database servers.
 
