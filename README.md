@@ -6,7 +6,7 @@
 > guaranteed, so consumers should rebuild against updated headers and libraries
 > (see the [public API inventory and compatibility notes](docs/public-contract.md)).
 > Raw SQL escape hatches (`RAW_QUERY`, 1-element `WhereFilter`/`HavingFilter`,
-> `[func]`, `[no']`/`[no]`, and arithmetic `LIMIT` expressions) require trusted
+> `[func]`, `[no']`/`[no`]`, and arithmetic `LIMIT` expressions) require trusted
 > input. The automated test suite verifies SQL generation and CMake package
 > consumption without running live database integration tests.
 

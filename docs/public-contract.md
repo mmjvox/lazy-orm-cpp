@@ -370,9 +370,9 @@ in the source. Base container operations can bypass schema handling.
   `LIMIT` arithmetic/integer operands, and non-blank `ORDER BY`/`GROUP BY`
   items, escape embedded quote characters inside identifiers and aliases, reject
   `DbList` outside `IN`/`NOT IN`, reject embedded `\0` in identifiers and
-  `RAW_QUERY` SQL, and remove `[no']`/`[no]`/`*` table bypasses in
+  `RAW_QUERY` SQL, and remove `[no']`/`[no`]`/`*` table bypasses in
   `JoinMariadb`. Raw SQL fragments (`RAW_QUERY` text, 1-element `WhereFilter`/
-  `HavingFilter`, `[func]`, `[no']`, `[no]`, and arithmetic/string `LIMIT`
+  `HavingFilter`, `[func]`, `[no']`, `[no`]`, and arithmetic/string `LIMIT`
   expressions) remain trusted caller SQL. Parameterization does not make
   caller-supplied raw SQL templates safe automatically.
 

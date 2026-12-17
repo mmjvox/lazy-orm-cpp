@@ -623,7 +623,7 @@ The client's binding API determines any additional lifetime requirements.
   `"null"`, `"true"`, and `"false"` become null/boolean operands. `BULK_UPDATE`
   retains typed string cells, and `RAW_QUERY` retains the supplied values.
 - In structured queries, raw condition fragments, `[func]` expressions,
-  explicit `[no']` / `[no]` SQL fragments, and arithmetic/string `LIMIT`
+  explicit `[no']` / ``[no`]`` SQL fragments, and arithmetic/string `LIMIT`
   expressions (validated for allowed arithmetic characters without SQL comments)
   are not bound and must come from trusted caller code. By contrast, ordinary
   scalar values are validated/escaped on `queryString()` and bound as parameters
@@ -1076,7 +1076,7 @@ LazyOrm::HavingFilter hf = {{"[func]COUNT(*)", ">", 2}};
 - Raw SQL is opaque: a fragment beginning with `AND` or `OR` is not a logical
   token unless the entire fragment is an accepted operator. A raw tree operand
   is parenthesized when combined or negated; a standalone raw filter remains
-  verbatim. Raw fragments and explicit `[no']`/`[no]` value expressions do not
+  verbatim. Raw fragments and explicit `[no']`/``[no`]`` value expressions do not
   add parameters. SQL syntax inside raw fragments is the caller's responsibility.
 - Ordinary identifiers are quoted with dialect quote doubling, even if they look
   like functions. Use the `[func]` identifier marker for expressions such as
