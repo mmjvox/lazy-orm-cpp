@@ -26,7 +26,7 @@ void MariadbLazy::operator=(const MariadbLazy &other)
 
 MariadbLazy::MariadbLazy(const std::string &table, const Query &queryType)
 {
-  setTabeName(table);
+  setTableName(table);
   setQueryType(queryType);
 }
 
@@ -61,7 +61,7 @@ std::string MariadbLazy::insert_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" ("+string_join(",",values)+") ");
@@ -93,7 +93,7 @@ std::string MariadbLazy::select_query() const
     queryString = mQueryType == SELECT_DISTINCT? "SELECT DISTINCT " : "SELECT ";
     queryString.append(string_join(",",keys));
     queryString.append(" FROM ");
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto whereSql = mWhereFilter.toString();
         if (whereSql.empty()) return {};
@@ -125,7 +125,7 @@ std::string MariadbLazy::update_query() const
 
     std::string queryString;
     queryString = "UPDATE ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" SET ");
     queryString.append(string_join(",",updates));
     queryString.append(" ");
@@ -144,7 +144,7 @@ std::string MariadbLazy::delete_query() const
 {
     std::string queryString;
     queryString = "DELETE FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ");
     if (!mWhereFilter.empty()) {
         const auto whereSql = mWhereFilter.toString();
@@ -193,7 +193,7 @@ std::string MariadbLazy::bulk_insert_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" "+string_join(",",values)+" ");
@@ -234,7 +234,7 @@ std::string MariadbLazy::insert_update_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" ("+string_join(",",values)+") ");
@@ -263,7 +263,7 @@ std::string MariadbLazy::insert_ignore_query() const
 
   std::string queryString;
   queryString = "INSERT IGNORE INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" ("+string_join(",",values)+") ");

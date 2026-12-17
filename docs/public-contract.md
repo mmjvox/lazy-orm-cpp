@@ -12,7 +12,7 @@ and arrays for clauses, conditions and batches. Both styles edit the same state.
 
 | Intent | Object and array syntax | Function syntax |
 | --- | --- | --- |
-| Select an operation and table | `q[SELECT] = "users"` | `q.setQueryType(SELECT)` and `q.setTabeName("users")` |
+| Select an operation and table | `q[SELECT] = "users"` | `q.setQueryType(SELECT)` and `q.setTableName("users")` |
 | Project columns | `q << "id" << "name"` | `q.setProperties({"id", "name"})` |
 | Supply a value | `q["name"] = "Lee"` or `q << pair{"name", "Lee"}` | `q.setProperty("name", "Lee")` or `q.setProperties({{"name", "Lee"}})` |
 | Restrict rows | `q[WHERE] = {{"active", true}, {"OR"}, {"id", 7}}` | `q.setNestedWhere(tree)` or `q[WHERE].append(...)` |
@@ -66,10 +66,10 @@ It starts with `UNDEFINED` and empty state.
 | --- | --- |
 | Subscripts | `operator[]` takes a const reference to each selector. `Query` returns `S&`, `S` returns `V&`, `Filters` returns `FilteringAbstractLazy&`, `NestedWhere` returns `WhereFilter&`, `Having` returns `HavingFilter&`, `Primary_Key` returns `S&`, `Unique_Keys` returns `Vec<S>&`, `Count` returns `std::list<V>&`. All are mutable. |
 | Streams | `operator<<(const S&)` and `operator<<(const std::pair<V,V>&)` return `AbstractLazy&`. |
-| Identity and values | `setTabeName(const S&)`, `setQueryType(Query)`, `setProperty(S,V)` return void. |
+| Identity and values | `setTableName(const S&)` (legacy alias `setTabeName(const S&)`), `setQueryType(Query)`, `setProperty(S,V)` return void. |
 | Property overloads | `setProperties(const Vec<S>&)`, `setProperties(IL<std::pair<V,V>>)`, `setProperties(IL<Row>)`, `setProperties(const Batch&)` return void. Constrained templates add `IL<T>` for `T=const char*` and `IL<T[N]>` for `N=2` with `T` equal to `const char*`, `S` or `V`. |
 | Conditions and controls | `setNestedWhere(WhereFilter)`, `setNestedHaving(HavingFilter)`, `setPrimaryKey(const S&)`, `setUniqueKeys(const IL<S>&)`, `setCountType(IL<V>)`, `enableDistinctSelect(bool=true)` return void. |
-| Snapshots | `tabeName()` and `primaryKey()` return `S`, `properties()` returns `Row`, `batchProperties()` returns `Batch`, `whereFilter()` returns `WhereFilter`, `havingFilter()` returns `HavingFilter`, `queryType()` returns `Query`, `uniqueKeys()` returns `Vec<S>`. Pure virtual `getFilter()` returns `const FilteringAbstractLazy&`. |
+| Snapshots | `tableName()` (legacy alias `tabeName()`) and `primaryKey()` return `S`, `properties()` returns `Row`, `batchProperties()` returns `Batch`, `whereFilter()` returns `WhereFilter`, `havingFilter()` returns `HavingFilter`, `queryType()` returns `Query`, `uniqueKeys()` returns `Vec<S>`. Pure virtual `getFilter()` returns `const FilteringAbstractLazy&`. |
 | Generation | Virtual `queryString()` and `query_with_trim_consecutive_spaces()` return `S`. Virtual `buildParameterized()` returns `ParameterizedQuery`. Static `trim_consecutive_spaces(S&)` modifies text in place and returns void. The historical render aliases preserve whitespace. |
 
 `MariadbLazy`, `PostgreLazy`, `SqliteLazy` and `LazyOrm` derive publicly from

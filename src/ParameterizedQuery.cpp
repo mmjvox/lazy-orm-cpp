@@ -391,7 +391,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         } else {
             result.sql = "INSERT INTO ";
         }
-        result.sql.append(mTabeName + " (");
+        result.sql.append(mTableName + " (");
         const std::string values = builder.insertValues(mProperties, false, ok, &columns);
         if (!ok) return {};
         result.sql.append(join(columns, ",") + ") VALUES " + values + " ");
@@ -408,7 +408,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
     }
     case INSERT_UPDATE: {
         std::vector<std::string> columns;
-        result.sql = "INSERT INTO " + mTabeName + " (";
+        result.sql = "INSERT INTO " + mTableName + " (";
         const std::string values = builder.insertValues(mProperties, true, ok, &columns);
         if (!ok) return {};
         result.sql.append(join(columns, ",") + ") VALUES " + values + " ");
@@ -465,7 +465,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
             rows.push_back("(" + join(placeholders, ",") + ")");
         }
 
-        result.sql = "INSERT INTO " + mTabeName + " (" + join(columns, ",") + ") VALUES " +
+        result.sql = "INSERT INTO " + mTableName + " (" + join(columns, ",") + ") VALUES " +
                      join(rows, ",") + " ;";
         return result;
     }
@@ -589,14 +589,14 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
             }
             result.sql.append(join(counts, ","));
         }
-        result.sql.append(" FROM " + mTabeName);
+        result.sql.append(" FROM " + mTableName);
         result.sql.append(builder.where(mWhereFilter, ok));
         if (!ok || !appendFilters()) return {};
         result.sql.append(";");
         return result;
     }
     case UPDATE:
-        result.sql = "UPDATE " + mTabeName + " SET " + builder.updates(mProperties, false, ok) + " ";
+        result.sql = "UPDATE " + mTableName + " SET " + builder.updates(mProperties, false, ok) + " ";
         if (!ok) return {};
         SqlComposition::append(result.sql, builder.where(mWhereFilter, ok));
         if (!ok) return {};
@@ -606,7 +606,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         result.sql.append(";");
         return result;
     case DELETE:
-        result.sql = "DELETE FROM " + mTabeName + " ";
+        result.sql = "DELETE FROM " + mTableName + " ";
         SqlComposition::append(result.sql, builder.where(mWhereFilter, ok));
         if (!ok) return {};
         SqlComposition::append(result.sql, getFilter().orderByString());
@@ -615,13 +615,13 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         SqlComposition::append(result.sql, " ;");
         return result;
     case CONTAINS:
-        result.sql = "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM " + mTabeName;
+        result.sql = "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM " + mTableName;
         result.sql.append(builder.where(mWhereFilter, ok));
         if (!ok) return {};
         result.sql.append(";");
         return result;
     case COUNT:
-        result.sql = "SELECT COUNT(*) AS \"count\" FROM " + mTabeName;
+        result.sql = "SELECT COUNT(*) AS \"count\" FROM " + mTableName;
         result.sql.append(builder.where(mWhereFilter, ok));
         if (!ok) return {};
         result.sql.append(";");
@@ -638,7 +638,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         } else if (mariaDB) {
             rawDialect = RawQuery::Dialect::MariaDB;
         }
-        const RawQuery::ScanResult scanResult = RawQuery::scan(mTabeName, rawDialect);
+        const RawQuery::ScanResult scanResult = RawQuery::scan(mTableName, rawDialect);
         if (!scanResult.valid) {
             return {};
         }
@@ -650,7 +650,7 @@ ParameterizedQuery AbstractLazy::parameterizedQuery(ParameterDialect dialect) co
         if (!contractSatisfied) {
             return {};
         }
-        result.sql = mTabeName;
+        result.sql = mTableName;
         result.params.reserve(resolved.size());
         for (const auto &entry : resolved) {
             if (entry.value.isList()) {

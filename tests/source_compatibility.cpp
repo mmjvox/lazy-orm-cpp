@@ -459,3 +459,54 @@ TEST_CASE("Polymorphic base interfaces, conversions, joins, transactions and res
     REQUIRE(res.value(99).empty());
     REQUIRE_THROWS_AS(res.at(99), std::out_of_range);
 }
+
+TEST_CASE("Table-name API aliases share state and preserve generated SQL and composition",
+          "[contract][table_name]")
+{
+    orm::MariadbLazy primary;
+    primary.setQueryType(orm::SELECT);
+    primary.setTableName("users");
+    primary << "id" << "name";
+    REQUIRE(primary.tableName() == "users");
+    REQUIRE(primary.tabeName() == "users");
+
+    orm::MariadbLazy legacy;
+    legacy.setQueryType(orm::SELECT);
+    legacy.setTabeName("users");
+    legacy << "id" << "name";
+    REQUIRE(legacy.tableName() == "users");
+    REQUIRE(legacy.tabeName() == "users");
+
+    REQUIRE(primary.queryString() == "SELECT `id`,`name` FROM users;");
+    REQUIRE(legacy.queryString() == primary.queryString());
+    REQUIRE(legacy.buildParameterized().sql == primary.buildParameterized().sql);
+    REQUIRE(legacy.buildParameterized().params == primary.buildParameterized().params);
+
+    // Mutating through either spelling updates the same state.
+    primary.setTabeName("accounts");
+    REQUIRE(primary.tableName() == "accounts");
+    REQUIRE(primary.tabeName() == "accounts");
+    primary.setTableName("members");
+    REQUIRE(primary.tableName() == "members");
+    REQUIRE(primary.tabeName() == "members");
+
+    // Copy construction, assignment, and query composition preserve the table name.
+    orm::PostgreLazy copied(primary);
+    REQUIRE(copied.tableName() == "members");
+    REQUIRE(copied.tabeName() == "members");
+    REQUIRE(copied.queryString() == R"(SELECT "id","name" FROM members;)");
+
+    orm::SqliteLazy assigned;
+    assigned = primary;
+    REQUIRE(assigned.tableName() == "members");
+    REQUIRE(assigned.tabeName() == "members");
+    REQUIRE(assigned.queryString() == "SELECT `id`,`name` FROM members;");
+
+    orm::MariadbLazy orders("orders", orm::SELECT);
+    orders << "total";
+    orm::JoinMariadb join;
+    join[orm::Primary] = primary;
+    join[orm::Joins] = {{orm::LeftJoin, orders, "member_id", "id"}};
+    REQUIRE(join.primaryOne().tableName() == "members");
+    REQUIRE(join.queryString().find("FROM `members`") != std::string::npos);
+}

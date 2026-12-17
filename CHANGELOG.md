@@ -7,6 +7,7 @@ All notable user-visible changes to LazyOrm-CPP since `v1.1.0` (`0bc9bb76c8951a2
 ### Added
 
 - Installed `RawQueryHelper.h` (`LazyOrm::RawQuery`) providing dialect-aware raw SQL placeholder scanning and parameter resolution.
+- Added `AbstractLazy::setTableName(const std::string&)` and `AbstractLazy::tableName() const` as the correctly spelled table-name API.
 - Constrained `AbstractLazy::setProperties` and `WhereFilter` overloads to disambiguate key/value pairs, flat C-string key lists, and C-string tokens vs. raw condition strings.
 - Added `LAZYORM_COVERAGE` CMake option (`OFF` by default; GCC/Clang `--coverage` instrumentation).
 
@@ -36,6 +37,7 @@ All notable user-visible changes to LazyOrm-CPP since `v1.1.0` (`0bc9bb76c8951a2
 ### Compatibility and Migration
 
 - **Recompile required:** Class layouts, virtual destructors/vtables, and enum underlying types changed since `v1.1.0`. ABI stability is not guaranteed; consumers must recompile against the updated headers and library.
+- **Table-name API aliases:** The legacy misspelled methods `AbstractLazy::setTabeName()` and `AbstractLazy::tabeName()` remain available (un-deprecated) as compatibility aliases forwarding to `setTableName()` and `tableName()`.
 - **MariaDB literals:** Replace regular `queryString()` calls carrying `\` or `\0` in `string`/`BlobType` values with `buildParameterized()`.
 - **Fail-closed checks:** Always check `!sql.empty()` (or `parameterized.sql.empty()`) before executing generated SQL.
 - **Trusted raw SQL boundaries:** `RAW_QUERY` SQL text, 1-element `WhereFilter`/`HavingFilter` fragments, `[func]`, `[no']`/`[no`]`, and arithmetic/string `LIMIT` expressions are not bound and remain the caller's responsibility.

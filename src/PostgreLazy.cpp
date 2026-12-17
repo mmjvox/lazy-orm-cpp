@@ -36,7 +36,7 @@ void PostgreLazy::operator=(const PostgreLazy &other)
 
 PostgreLazy::PostgreLazy(const std::string &table, const Query &queryType)
 {
-  setTabeName(table);
+  setTableName(table);
   setQueryType(queryType);
 }
 
@@ -76,7 +76,7 @@ std::string PostgreLazy::insert_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" ("+string_join(",",values)+") ");
@@ -111,7 +111,7 @@ std::string PostgreLazy::select_query() const
     queryString = mQueryType == SELECT_DISTINCT? "SELECT DISTINCT " : "SELECT ";
     queryString.append(string_join(",",keys));
     queryString.append(" FROM ");
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto whereSql = getWhereFilterPostgre().toString();
         if (whereSql.empty()) return {};
@@ -143,7 +143,7 @@ std::string PostgreLazy::update_query() const
 
     std::string queryString;
     queryString = "UPDATE ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" SET ");
     queryString.append(string_join(",",updates));
     queryString.append(" ");
@@ -160,7 +160,7 @@ std::string PostgreLazy::delete_query() const
 {
     std::string queryString;
     queryString = "DELETE FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ");
     if (!mWhereFilter.empty()) {
         const auto whereSql = getWhereFilterPostgre().toString();
@@ -207,7 +207,7 @@ std::string PostgreLazy::bulk_insert_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" "+string_join(",",values)+" ");
@@ -223,7 +223,7 @@ void PostgreLazy::appendFilter(const Filters &filter, DbVariant dbVariant)
 std::string PostgreLazy::contains_query() const
 {
     std::string queryString = "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto whereSql = getWhereFilterPostgre().toString();
         if (whereSql.empty()) return {};
@@ -236,7 +236,7 @@ std::string PostgreLazy::contains_query() const
 std::string PostgreLazy::count_query() const
 {
     std::string queryString = "SELECT COUNT(*) AS \"count\" FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto whereSql = getWhereFilterPostgre().toString();
         if (whereSql.empty()) return {};
@@ -279,7 +279,7 @@ std::string PostgreLazy::insert_update_query() const
 
     std::string queryString;
     queryString = "INSERT INTO ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ("+string_join(",",keys)+") ");
     queryString.append("VALUES");
     queryString.append(" ("+string_join(",",values)+") ");
@@ -316,7 +316,7 @@ std::string PostgreLazy::insert_ignore_query() const
 
     std::string queryString;
     queryString = "INSERT INTO ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ("+string_join(",",keys)+") ");
     queryString.append("VALUES");
     queryString.append(" ("+string_join(",",values)+") ");

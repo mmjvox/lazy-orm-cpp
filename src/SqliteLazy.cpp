@@ -47,7 +47,7 @@ void SqliteLazy::operator=(const SqliteLazy &other)
 
 SqliteLazy::SqliteLazy(const std::string &table, const Query &queryType)
 {
-  setTabeName(table);
+  setTableName(table);
   setQueryType(queryType);
 }
 
@@ -82,7 +82,7 @@ std::string SqliteLazy::insert_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" ("+string_join(",",values)+") ");
@@ -114,7 +114,7 @@ std::string SqliteLazy::select_query() const
     queryString = mQueryType == SELECT_DISTINCT? "SELECT DISTINCT " : "SELECT ";
     queryString.append(string_join(",",keys));
     queryString.append(" FROM ");
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto whereSql = SqliteWhereFilter(mWhereFilter).toString();
         if (whereSql.empty()) return {};
@@ -146,7 +146,7 @@ std::string SqliteLazy::update_query() const
 
     std::string queryString;
     queryString = "UPDATE ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" SET ");
     queryString.append(string_join(",",updates));
     queryString.append(" ");
@@ -165,7 +165,7 @@ std::string SqliteLazy::delete_query() const
 {
     std::string queryString;
     queryString = "DELETE FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ");
     if (!mWhereFilter.empty()) {
         const auto whereSql = SqliteWhereFilter(mWhereFilter).toString();
@@ -214,7 +214,7 @@ std::string SqliteLazy::bulk_insert_query() const
 
   std::string queryString;
   queryString = "INSERT INTO ";
-  queryString.append(mTabeName);
+  queryString.append(mTableName);
   queryString.append(" ("+string_join(",",keys)+") ");
   queryString.append("VALUES");
   queryString.append(" "+string_join(",",values)+" ");
@@ -260,7 +260,7 @@ std::string SqliteLazy::insert_update_query() const
 
     std::string queryString;
     queryString = "INSERT INTO ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ("+string_join(",",keys)+") ");
     queryString.append("VALUES");
     queryString.append(" ("+string_join(",",values)+") ");
@@ -297,7 +297,7 @@ std::string SqliteLazy::insert_ignore_query() const
 
     std::string queryString;
     queryString = "INSERT OR IGNORE INTO ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     queryString.append(" ("+string_join(",",keys)+") ");
     queryString.append("VALUES");
     queryString.append(" ("+string_join(",",values)+") ");

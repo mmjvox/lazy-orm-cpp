@@ -41,8 +41,8 @@ std::vector<Joined> &JoinAbstract::operator[](const enum Joins &joinType)
 
 std::string JoinAbstract::minQueryString() const
 {
-    const auto table = SqlComposition::mariaIdentifier(mPrimaryOne.tabeName());
-    if (table.empty() || DbVariant(mPrimaryOne.tabeName()).trim().empty()) {
+    const auto table = SqlComposition::mariaIdentifier(mPrimaryOne.tableName());
+    if (table.empty() || DbVariant(mPrimaryOne.tableName()).trim().empty()) {
         return {};
     }
     std::string queryString = "SELECT \n";
@@ -73,9 +73,9 @@ std::string JoinAbstract::minQueryString() const
     queryString.append(table);
     queryString.append(" \n");
 
-    std::set<std::string> tables{mPrimaryOne.tabeName()};
+    std::set<std::string> tables{mPrimaryOne.tableName()};
     for(const auto &joinedItem : mJoinedOnes){
-        if (!tables.insert(joinedItem.joinedOne.tabeName()).second) {
+        if (!tables.insert(joinedItem.joinedOne.tableName()).second) {
             return {}; // This API has no table aliases for self/repeated joins.
         }
         const auto joined = joinedToString(joinedItem);

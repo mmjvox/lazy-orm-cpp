@@ -73,8 +73,8 @@ protected:
     };
 
   Query mQueryType=UNDEFINED;
-    // TODO: set backtick for name of tabes in queries
-  std::string mTabeName;
+    // TODO: set backtick for name of tables in queries
+  std::string mTableName;
   std::map<DbVariant, DbVariant> mProperties;
   std::set<DbVariant> mShorthandKeys;
   std::list<std::map<DbVariant, DbVariant>> mBatchProperties;
@@ -152,6 +152,8 @@ public:
   virtual std::string queryString() const;
   virtual ParameterizedQuery buildParameterized() const;
 
+  void setTableName(const std::string &name);
+  // Legacy compatibility alias for setTableName().
   void setTabeName(const std::string &name);
   void setQueryType(LazyOrm::Query queryType);
   std::string & operator[](const LazyOrm::Query &queryType);
@@ -214,6 +216,8 @@ public:
   void enableDistinctSelect(bool distinct=true);
 
   //getters
+  std::string tableName() const;
+  // Legacy compatibility alias for tableName().
   std::string tabeName() const;
   std::map<DbVariant, DbVariant> properties() const;
   std::list<std::map<DbVariant, DbVariant> > batchProperties() const;

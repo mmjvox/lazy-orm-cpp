@@ -7,8 +7,8 @@ JoinMariadb::JoinMariadb() {}
 
 std::string JoinMariadb::propertiesToJoinedString(const LazyOrm &lazyOrm) const
 {
-    const auto table = SqlComposition::mariaIdentifier(lazyOrm.tabeName());
-    if (table.empty() || DbVariant(lazyOrm.tabeName()).trim().empty()) return {};
+    const auto table = SqlComposition::mariaIdentifier(lazyOrm.tableName());
+    if (table.empty() || DbVariant(lazyOrm.tableName()).trim().empty()) return {};
     const auto tableName = table + ".";
     std::vector<std::string> keys;
     for(const auto &[key, value] : lazyOrm.properties())
@@ -42,8 +42,8 @@ std::string JoinMariadb::propertiesToJoinedString(const LazyOrm &lazyOrm) const
 
 std::string JoinMariadb::joinedToString(const Joined &joined) const
 {
-    const auto table = SqlComposition::mariaIdentifier(joined.joinedOne.tabeName());
-    if (table.empty() || DbVariant(joined.joinedOne.tabeName()).trim().empty()) {
+    const auto table = SqlComposition::mariaIdentifier(joined.joinedOne.tableName());
+    if (table.empty() || DbVariant(joined.joinedOne.tableName()).trim().empty()) {
         return {};
     }
     if (joined.joinRole != CrossJoin &&
@@ -90,9 +90,9 @@ std::string JoinMariadb::queryString() const
 
 std::string JoinMariadb::makeCondition(const Joined &j) const
 {
-    const auto primaryTable = SqlComposition::mariaIdentifier(primaryOne().tabeName());
-    const auto joinedTable = SqlComposition::mariaIdentifier(j.joinedOne.tabeName());
-    if (primaryTable.empty() || DbVariant(primaryOne().tabeName()).trim().empty() ||
+    const auto primaryTable = SqlComposition::mariaIdentifier(primaryOne().tableName());
+    const auto joinedTable = SqlComposition::mariaIdentifier(j.joinedOne.tableName());
+    if (primaryTable.empty() || DbVariant(primaryOne().tableName()).trim().empty() ||
         SqlComposition::mariaIdentifier(j.primaryColumn).empty() ||
         SqlComposition::mariaIdentifier(j.joinedColumn).empty() ||
         j.primaryColumn == "*" || j.joinedColumn == "*") {

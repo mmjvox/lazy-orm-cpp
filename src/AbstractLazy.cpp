@@ -25,7 +25,7 @@ AbstractLazy &AbstractLazy::operator=(const AbstractLazy &other)
 void AbstractLazy::copyStateFrom(const AbstractLazy &other)
 {
     if (this == &other) return;
-    auto table = other.mTabeName;
+    auto table = other.mTableName;
     auto properties = other.mProperties;
     auto shorthand = other.mShorthandKeys;
     auto batches = other.mBatchProperties;
@@ -37,7 +37,7 @@ void AbstractLazy::copyStateFrom(const AbstractLazy &other)
     // Filter assignment stages its own copies. Only nonthrowing swaps follow.
     getCurrentFilters() = other.getFilter();
     mQueryType = other.mQueryType;
-    mTabeName.swap(table);
+    mTableName.swap(table);
     mProperties.swap(properties);
     mShorthandKeys.swap(shorthand);
     mBatchProperties.swap(batches);
@@ -51,9 +51,14 @@ void AbstractLazy::copyStateFrom(const AbstractLazy &other)
     mHavingFilter.mNestedWhereFilters.swap(having.mNestedWhereFilters);
 }
 
+void AbstractLazy::setTableName(const std::string &name)
+{
+  mTableName = name;
+}
+
 void AbstractLazy::setTabeName(const std::string &name)
 {
-  mTabeName = name;
+  setTableName(name);
 }
 
 namespace {
@@ -179,7 +184,7 @@ bool AbstractLazy::queryCompositionValid(ParameterDialect dialect) const
         return true;
     }
     std::string schema, table;
-    if (!SqlComposition::parseTableIdentifier(mTabeName, schema, table)) {
+    if (!SqlComposition::parseTableIdentifier(mTableName, schema, table)) {
         return false;
     }
     if (mQueryType == SELECT || mQueryType == SELECT_DISTINCT) {
@@ -339,12 +344,17 @@ void AbstractLazy::setQueryType(LazyOrm::Query queryType)
 std::string & AbstractLazy::operator[](const Query &queryType)
 {
   mQueryType = queryType;
-  return mTabeName;
+  return mTableName;
+}
+
+std::string AbstractLazy::tableName() const
+{
+    return mTableName;
 }
 
 std::string AbstractLazy::tabeName() const
 {
-    return mTabeName;
+    return tableName();
 }
 
 std::map<DbVariant, DbVariant> AbstractLazy::properties() const
@@ -693,7 +703,7 @@ bool AbstractLazy::prepareBulkUpdate(std::vector<DbVariant> &columns,
     updateColumns.clear();
 
     std::string schema, table;
-    if(!parseBulkTableIdentifier(mTabeName, schema, table) ||
+    if(!parseBulkTableIdentifier(mTableName, schema, table) ||
        !isValidBulkIdentifierComponent(mPrimaryKey) ||
        mBatchProperties.empty() ||
        !isValidBulkWhere(mWhereFilter))
@@ -838,7 +848,7 @@ bool AbstractLazy::bulkInsertRowsValid() const
 std::string AbstractLazy::bulkUpdateStagingName() const
 {
     std::string schema, table;
-    if(!parseBulkTableIdentifier(mTabeName, schema, table))
+    if(!parseBulkTableIdentifier(mTableName, schema, table))
     {
         return {};
     }
@@ -855,7 +865,7 @@ std::string AbstractLazy::bulkUpdateStagingName() const
     constexpr size_t maxIdentifierLen = 63;
     if(name.size() > maxIdentifierLen)
     {
-        name = name.substr(0, maxIdentifierLen - 9) + "_" + fnv1aHex8(mTabeName);
+        name = name.substr(0, maxIdentifierLen - 9) + "_" + fnv1aHex8(mTableName);
     }
     return name;
 }
@@ -863,7 +873,7 @@ std::string AbstractLazy::bulkUpdateStagingName() const
 std::string AbstractLazy::bulkUpdateTargetTable(QuoteType quote) const
 {
     std::string schema, table;
-    if(!parseBulkTableIdentifier(mTabeName, schema, table))
+    if(!parseBulkTableIdentifier(mTableName, schema, table))
     {
         return {};
     }
@@ -878,7 +888,7 @@ std::string AbstractLazy::bulkUpdateTargetTable(QuoteType quote) const
 std::string AbstractLazy::bulkUpdateTargetRef(QuoteType quote) const
 {
     std::string schema, table;
-    if(!parseBulkTableIdentifier(mTabeName, schema, table))
+    if(!parseBulkTableIdentifier(mTableName, schema, table))
     {
         return {};
     }
@@ -918,7 +928,7 @@ std::string AbstractLazy::bulkUpdateWhereString(const std::string &alias,
 std::string AbstractLazy::contains_query() const
 {
     std::string queryString = "SELECT CASE WHEN COUNT(*) > 0 THEN TRUE ELSE FALSE END AS \"contains\" FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto dialect = toCompositionDialect(rawQueryDialect());
         bool ok = true;
@@ -935,7 +945,7 @@ std::string AbstractLazy::contains_query() const
 std::string AbstractLazy::count_query() const
 {
     std::string queryString = "SELECT COUNT(*) AS \"count\" FROM ";
-    queryString.append(mTabeName);
+    queryString.append(mTableName);
     if (!mWhereFilter.empty()) {
         const auto dialect = toCompositionDialect(rawQueryDialect());
         bool ok = true;
@@ -980,7 +990,7 @@ std::string AbstractLazy::raw_query() const {
         break;
     }
 
-    const RawQuery::ScanResult scanResult = RawQuery::scan(mTabeName, dialect);
+    const RawQuery::ScanResult scanResult = RawQuery::scan(mTableName, dialect);
     if (!scanResult.valid) {
         return {};
     }
@@ -1014,11 +1024,11 @@ std::string AbstractLazy::raw_query() const {
             if (!ok) {
                 return {};
             }
-            oss << mTabeName.substr(last, token.position - last);
+            oss << mTableName.substr(last, token.position - last);
             oss << rendered;
             last = token.position + token.length;
         }
-        oss << mTabeName.substr(last);
+        oss << mTableName.substr(last);
         return oss.str();
     }
 
@@ -1035,11 +1045,11 @@ std::string AbstractLazy::raw_query() const {
         if (!ok) {
             return {};
         }
-        oss << mTabeName.substr(last, token.position - last);
+        oss << mTableName.substr(last, token.position - last);
         oss << rendered;
         last = token.position + token.length;
     }
-    oss << mTabeName.substr(last);
+    oss << mTableName.substr(last);
     return oss.str();
 }
 

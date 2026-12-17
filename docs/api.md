@@ -43,14 +43,15 @@ Base class providing common query building functionality.
 #### Table and Query Type
 
 ```cpp
-void setTabeName(const std::string &name);
+void setTableName(const std::string &name);
 ```
-Sets the table name for the query.
+Sets the table name for the query. `setTabeName(const std::string &name)` remains
+available as a legacy compatibility alias forwarding to `setTableName()`.
 
 **Example:**
 ```cpp
 LazyOrm::AbstractLazy *lazy = &mariadbLazy;
-lazy->setTabeName("users");
+lazy->setTableName("users");
 ```
 
 ---
@@ -348,9 +349,10 @@ lazy->enableDistinctSelect(true);
 #### Getters
 
 ```cpp
-std::string tabeName() const;
+std::string tableName() const;
 ```
-Gets the table name.
+Gets the table name. `tabeName() const` remains available as a legacy
+compatibility alias forwarding to `tableName()`.
 
 ---
 
