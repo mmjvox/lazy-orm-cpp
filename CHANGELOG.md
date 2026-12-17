@@ -52,4 +52,4 @@ All notable user-visible changes to LazyOrm-CPP since `v1.1.0` (`0bc9bb76c8951a2
 
 ### Testing
 
-- Expanded the SQL-generation, validation, composition, and CMake static/shared package-consumer regression suite (362 CTest cases; no live database execution tests).
+- Expanded the SQL-generation, validation, composition, and CMake static/shared package-consumer regression suite (363 CTest cases; no live database execution tests).
