@@ -1,8 +1,14 @@
 
-> **⚠️ Warning: Under Active Development**  
-> The API is under active development. Review the [public API inventory and compatibility notes](docs/public-contract.md) when upgrading.
->
-> **🚧 Not recommended for production use.**
+> **Scope and Limitations:** LazyOrm generates SQL strings and parameterized
+> queries (`ParameterizedQuery`), but does not execute queries, manage database
+> connections, or perform automatic transaction rollback; execution and error
+> handling are the caller's responsibility. ABI stability across releases is not
+> guaranteed, so consumers should rebuild against updated headers and libraries
+> (see the [public API inventory and compatibility notes](docs/public-contract.md)).
+> Raw SQL escape hatches (`RAW_QUERY`, 1-element `WhereFilter`/`HavingFilter`,
+> `[func]`, `[no']`/`[no`]`, and arithmetic `LIMIT` expressions) require trusted
+> input. The automated test suite verifies SQL generation and CMake package
+> consumption without running live database integration tests.
 
 <p align="center">
   <img src="https://img.shields.io/badge/C++-20-blue?logo=c%2B%2B" alt="C++20"/>
@@ -111,7 +117,7 @@ target_link_libraries(your_app PRIVATE lazyorm::lazyorm)
 For an installation, configure your application with `-DCMAKE_PREFIX_PATH="$HOME/lazyorm"` and use the same target.
 
 ```cmake
-find_package(lazyorm 1.1 CONFIG REQUIRED)
+find_package(lazyorm 1.2 CONFIG REQUIRED)
 target_link_libraries(your_app PRIVATE lazyorm::lazyorm)
 ```
 

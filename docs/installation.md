@@ -66,9 +66,9 @@ add_executable(my_app main.cpp)
 target_link_libraries(my_app PRIVATE lazyorm::lazyorm)
 ```
 
-For a version check use `find_package(lazyorm 1.1 CONFIG REQUIRED)`. The
+For a version check use `find_package(lazyorm 1.2 CONFIG REQUIRED)`. The
 installed version must have the same major version and be at least the requested
-version. Version 1.1.0 satisfies 1.0 and 1.1, and rejects 1.2 and 2.0.
+version. Version 1.2.0 satisfies 1.0, 1.1, and 1.2, and rejects 1.3 and 2.0.
 
 Use this `main.cpp` to verify public headers and linking.
 

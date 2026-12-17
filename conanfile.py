@@ -6,7 +6,7 @@ import os
 
 class lazyormRecipe(ConanFile):
     name = "lazyorm"
-    version = "1.0"
+    version = "1.2.0"
     package_type = "library"
 
     license = "MIT"

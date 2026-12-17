@@ -15,5 +15,5 @@ int main()
            query.queryString() != "SELECT `id` FROM items;" ||
            bound.sql != R"(SELECT "id" FROM items WHERE ("id" = $1) ;)" ||
            bound.params.size() != 1 ||
-           !std::string_view(LazyOrm::AbstractLazy::version).starts_with("1.1.");
+           !std::string_view(LazyOrm::AbstractLazy::version).starts_with("1.2.");
 }
