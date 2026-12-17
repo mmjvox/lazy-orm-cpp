@@ -330,8 +330,10 @@ in the source. Base container operations can bypass schema handling.
   The dependency's `uint` spelling also depends on platform headers.
 - **Kept dialect and data semantics.** See the [operation matrix](api.md#database-specific-classes).
   PostgreSQL uses double quotes and `$N`, MariaDB and SQLite generally use
-  backticks and `?`. SQLite regular INSERT IGNORE uses double quotes. MariaDB
-  permits empty INSERT column lists. PostgreSQL and SQLite require insertable
+  backticks and `?`. SQLite regular `INSERT_IGNORE` uses double quotes while
+  parameterized SQLite `INSERT_IGNORE` uses backticks (an intentional
+  compatibility difference). MariaDB permits empty INSERT column lists.
+  PostgreSQL and SQLite require insertable
   properties and use `UniqueKeys` for upsert targets. MariaDB uses duplicate
   keys. PostgreSQL supports `PrimaryKey` returning for INSERT and INSERT_IGNORE.
   Bulk INSERT checks column alignment. Bulk UPDATE uses a key-matched staging
@@ -340,9 +342,16 @@ in the source. Base container operations can bypass schema handling.
   row order and condition traversal determine later positions. Two-token NULL
   comparisons use IS NULL. Explicit equality keeps its operator. Ordinary
   string sentinels differ from typed staging cells and raw bound parameters.
-  IN and NOT IN expand lists in order. Empty lists have no portable rewrite.
+  IN and NOT IN expand non-empty `DbList` values in list order on both
+  regular and parameterized paths. Empty `DbList` values are rejected on
+  MariaDB and PostgreSQL (both paths) while SQLite permits generated `IN ()`
+  and `NOT IN ()` (both paths). `RAW_QUERY` rejects `DbList` parameters on both
+  `queryString()` and `buildParameterized()`.
   MariaDB and SQLite accept numbered raw substitution only on the regular
   path. See the [placeholder contract](api.md#raw_query-parameters).
+  `RawQuery::renderParameter(const ResolvedParameter&)` has no dialect parameter
+  and retains its legacy `DbVariant::setQuote()` behavior, distinct from
+  `AbstractLazy::raw_query()` / `queryString()` and `buildParameterized()`.
 - **Phase 8 & 8.1 SQL security & validation hardening.** Regular `queryString()`
   literal escaping routes both `string` and `BlobType` values through `''`
   doubling without backslash escapes or embedded `\0` bytes on all three
@@ -363,7 +372,9 @@ in the source. Base container operations can bypass schema handling.
   `DbList` outside `IN`/`NOT IN`, reject embedded `\0` in identifiers and
   `RAW_QUERY` SQL, and remove `[no']`/`[no`]`/`*` table bypasses in
   `JoinMariadb`. Raw SQL fragments (`RAW_QUERY` text, 1-element `WhereFilter`/
-  `HavingFilter`, `[func]`, `[no']`, `[no`]`) remain trusted caller SQL.
+  `HavingFilter`, `[func]`, `[no']`, `[no`]`, and arithmetic/string `LIMIT`
+  expressions) remain trusted caller SQL. Parameterization does not make
+  caller-supplied raw SQL templates safe automatically.
 
 No existing signature, data member, virtual slot, enum value or base class
 was removed or changed. The additional overloads affect overload resolution.

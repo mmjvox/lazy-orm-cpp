@@ -427,14 +427,18 @@ existing property references. Vector growth can invalidate element references,
 including nested conditions. Keep the owning filter copy alive when taking
 references from `whereFilter()` or `havingFilter()`.
 
-Invalid composition and unsupported query types or dialects return empty SQL.
-Generic `LazyOrm` also returns empty SQL through the no-argument virtual method
-on `AbstractLazy`. Generation leaves inputs intact. Allocation failures can
-throw. A single property and its shorthand flag change together. Replacing a
-batch or transaction stages the whole collection. Incremental multi-item
-setters and filter appends provide the basic guarantee and may retain earlier
-items after an exception. Mutable access through `operator[]` takes effect
-before any subsequent assignment through the returned reference.
+Invalid composition and unsupported query types or dialects fail closed and
+return empty SQL (`""` from `queryString()`, or `{}` with empty `sql` and
+`params` from `buildParameterized()`). Callers should check `!sql.empty()`
+before executing generated SQL; a valid parameterized query may legitimately have
+`params.empty()`. Generic `LazyOrm` also returns empty SQL through the
+no-argument virtual method on `AbstractLazy`. Generation leaves inputs intact.
+Allocation failures can throw. A single property and its shorthand flag change
+together. Replacing a batch or transaction stages the whole collection.
+Incremental multi-item setters and filter appends provide the basic guarantee
+and may retain earlier items after an exception. Mutable access through
+`operator[]` takes effect before any subsequent assignment through the returned
+reference.
 
 **Example:**
 ```cpp
@@ -617,16 +621,19 @@ The client's binding API determines any additional lifetime requirements.
   `"null"`, `"true"`, and `"false"` become null/boolean operands. `BULK_UPDATE`
   retains typed string cells, and `RAW_QUERY` retains the supplied values.
 - In structured queries, raw condition fragments, `[func]` expressions,
-  explicit `[no']` / ``[no`]`` SQL fragments, and arithmetic LIMIT expressions
-  are not bound and must come from trusted caller code. Table names (`table` or
-  `schema.table`), PostgreSQL `PrimaryKey` (`RETURNING`), `WHERE`/`HAVING`
-  comparison operators and `BETWEEN ... AND ...` connectives, and `LIMIT`
-  expressions are structurally validated; embedded quote delimiters in quoted
-  identifiers are escaped, and write-column keys (`INSERT`, `UPDATE`,
-  `BULK_INSERT`, `UniqueKeys`) are always quoted as identifiers rather than
-  unquoted via raw markers. `RAW_QUERY` SQL text is trusted caller SQL, while
-  `RAW_QUERY` values are always bound, including strings with raw-marker
-  prefixes.
+  explicit `[no']` / ``[no`]`` SQL fragments, and arithmetic/string `LIMIT`
+  expressions (validated for allowed arithmetic characters without SQL comments)
+  are not bound and must come from trusted caller code. By contrast, ordinary
+  scalar values are validated/escaped on `queryString()` and bound as parameters
+  on `buildParameterized()`. Table names (`table` or `schema.table`),
+  PostgreSQL `PrimaryKey` (`RETURNING`), `WHERE`/`HAVING` comparison operators
+  and `BETWEEN ... AND ...` connectives, and `LIMIT` expressions are
+  structurally validated; embedded quote delimiters in quoted identifiers are
+  escaped, and write-column keys (`INSERT`, `UPDATE`, `BULK_INSERT`,
+  `UniqueKeys`) are always quoted as identifiers rather than unquoted via raw
+  markers. `RAW_QUERY` SQL text is trusted caller SQL (parameterization does not
+  make caller-supplied SQL templates safe automatically), while `RAW_QUERY`
+  values are always bound, including strings with raw-marker prefixes.
 - In regular `queryString()` SQL, both `string` and `BlobType` values are routed
   through literal quoting: all three dialects double `'` to `''` and reject
   embedded `\0` bytes, while PostgreSQL (`standard_conforming_strings = on`)
@@ -661,8 +668,11 @@ allowed. PostgreSQL `?` is treated as an operator. MariaDB and SQLite require
 exactly one positional `?` per value and reject numbered `$N` placeholders on the
 parameterized path, even though the regular substitution path accepts `$N`.
 Placeholder-like text in literals, quoted identifiers, and comments is ignored
-according to the backend's scanner rules. Malformed placeholder tokens, missing
-values, and extra values return an empty result.
+according to the backend's scanner rules. (On MariaDB, `RawQuery::scan()`
+assumes the default SQL mode with `ANSI_QUOTES` disabled.) Malformed placeholder
+tokens, missing values, extra values, and `DbList` parameters (rejected by both
+`queryString()` and `buildParameterized()` because `RAW_QUERY` does not expand
+list placeholders) return an empty result.
 SQLite `?NNN` slots are rejected on both paths. An unknown scanner dialect,
 blank SQL or an unterminated quoted token makes `RawQuery::scan().valid` false.
 Unclosed block comments are rejected except on SQLite, which permits EOF.
@@ -684,6 +694,11 @@ auto parameterized = raw.buildParameterized();
 are accessible to consumers. They support the query builders' implementation;
 they are not a separate consumer query-building or SQL-validation API. Use
 `RAW_QUERY` with `queryString()` or `buildParameterized()` for application code.
+In particular, the legacy `RawQuery::renderParameter(const ResolvedParameter&)`
+helper has no dialect parameter and retains `DbVariant::setQuote()` behavior
+(including `\'` escaping), unlike `AbstractLazy::raw_query()` / `queryString()`
+(dialect-aware literal quoting) and `buildParameterized()` (native bound
+parameters).
 
 `AbstractLazy::ParameterDialect` is likewise publicly declared:
 
@@ -794,6 +809,12 @@ lazyOrm[LazyOrm::INSERT] = "users";
 `ParameterizedQuery buildParameterized() const override;`, using `?`
 placeholders. It inherits the other common query-building methods from
 `AbstractLazy`.
+
+As an intentional compatibility contract, regular SQLite `INSERT_IGNORE`
+(`queryString()`) uses double-quoted identifiers (`"..."`), whereas
+parameterized SQLite `INSERT_IGNORE` (`buildParameterized()`) and other SQLite
+write operations use backtick-quoted identifiers (`` `...` ``). Both paths
+escape their respective identifier delimiter.
 
 ---
 
@@ -1069,8 +1090,12 @@ LazyOrm::HavingFilter hf = {{"[func]COUNT(*)", ">", 2}};
   string remain ordinary string values. Two-element NULL comparisons use
   `IS NULL`; explicit `IS`/`IS NOT` NULL comparisons need no bound value. An
   explicit `=` NULL comparison is not rewritten to `IS NULL` and binds a native
-  NULL in parameterized SQL. `IN`/`NOT IN` expand `DbList` values in list order,
-  including native NULLs. No special rewrite is provided for an empty list.
+  NULL in parameterized SQL. `IN`/`NOT IN` expand non-empty `DbList` values in
+  list order, including native NULLs, on all three dialects in both
+  `queryString()` and `buildParameterized()`. Empty `DbList` behavior is
+  dialect-specific on both paths: MariaDB and PostgreSQL reject empty `DbList`
+  values, whereas SQLite permits generated `IN ()` and `NOT IN ()`. Nested
+  `DbList` values and `DbList` outside `IN`/`NOT IN` are rejected.
 - Parameters follow SQL traversal order: WHERE, HAVING, then LIMIT/OFFSET for
   SELECT. PostgreSQL uses sequential `$N` placeholders; MariaDB and SQLite use
   `?`. Regular SQL retains legacy scalar literal quoting; parameterized SQL
@@ -1349,6 +1374,18 @@ LazyOrm::DbList list = {1, 2, 3, 4, 5};
 ```cpp
 void setList(std::vector<DbVariant> list);
 ```
+
+**Dialect and query-path contract:**
+
+- In `WHERE` / `HAVING` `IN` and `NOT IN` conditions, non-empty `DbList` values
+  expand in list order across all three dialects (into SQL literals in
+  `queryString()` and per-element placeholders in `buildParameterized()`).
+- Empty `DbList` behavior is dialect-specific in both `queryString()` and
+  `buildParameterized()`: MariaDB and PostgreSQL reject empty `DbList` values,
+  whereas SQLite permits generated `IN ()` and `NOT IN ()`.
+- Nested `DbList` values, `DbList` in non-`IN`/`NOT IN` filter or write
+  positions, and `DbList` parameters in `RAW_QUERY` (both `queryString()` and
+  `buildParameterized()`) are rejected.
 
 ---
 

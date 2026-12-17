@@ -226,6 +226,7 @@ lazyOrm[LazyOrm::WHERE] = {
 - [Quick Start](docs/quick-start.md)
 - [Use Cases](docs/usecases.md)
 - [API Reference](docs/api.md)
+- [Public API Contract](docs/public-contract.md)
 
 ---
 

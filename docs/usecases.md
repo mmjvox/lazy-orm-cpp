@@ -817,7 +817,8 @@ text:
   (`$1, $1, $2`) and out-of-order (`$2, $1`) references are valid, while gaps
   (`$2` with 2 params, `$1, $3` with 3 params), missing parameters, and extra
   unused parameters are rejected.
-- **Rejection behavior**: Any contract violation or malformed placeholder
+- **Rejection behavior**: Any contract violation, `DbList` parameter (which
+  `RAW_QUERY` does not expand), or malformed placeholder
   (`$0`, `$1abc`, bare `$`, `$abc`, numeric overflow, or non-PostgreSQL
   dollar-quoting) causes `queryString()` to return an empty string.
 
@@ -840,8 +841,8 @@ parameters in `params` (in ascending property key order):
 - **Bound values**: Values are never interpolated into `sql`; native types
   (`int`, `double`, `bool`, `std::monostate`, `BlobType`, `std::string`
   including `""` and `"*"`) are preserved in `params`.
-- **Rejection behavior**: Rejected queries return empty `sql` and empty
-  `params`.
+- **Rejection behavior**: Rejected queries (including any `DbList` parameter)
+  return empty `sql` and empty `params`.
 
 #### Dialect-Aware SQL Scanning and Limitations
 

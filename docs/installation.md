@@ -122,3 +122,30 @@ cmake -S . -B build-tests -Dorm_tests=ON
 cmake --build build-tests
 (cd build-tests && ctest --output-on-failure)
 ```
+
+### Optional coverage instrumentation (`LAZYORM_COVERAGE`)
+
+`LAZYORM_COVERAGE` is `OFF` by default and is not part of normal builds. When
+enabled, it adds `--coverage` to the `lazyorm` library target and (when
+`orm_tests=ON`) to the Catch2 test executables.
+
+- **Compiler requirement:** GCC or Clang (`CMAKE_CXX_COMPILER_ID` matching
+  `GNU` or `Clang`). Other compilers fail CMake configuration.
+- **Configure, build, and run:**
+
+```bash
+cmake -S . -B build-cov -Dorm_tests=ON -DLAZYORM_COVERAGE=ON
+cmake --build build-cov
+(cd build-cov && ctest --output-on-failure)
+```
+
+- **Generated output:** Compiling with `--coverage` emits `.gcno` files in the
+  build directory under each target's object directory (such as
+  `build-cov/CMakeFiles/lazyorm.dir/src/` and `build-cov/tests/`), and running
+  the instrumented tests writes `.gcda` execution-count files alongside them.
+- **Reporting tools and limitations:** The project does not require `lcov` or
+  `gcovr`. You can inspect line/execution counts with `gcov` (or `llvm-cov gcov`
+  for Clang) or optional third-party tools. `--coverage` records line execution
+  counts; do not treat aggregated inline-header coverage figures (including
+  test framework and standard-library headers) as authoritative or assume
+  branch coverage.
