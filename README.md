@@ -1,15 +1,3 @@
-
-> **Scope and Limitations:** LazyOrm generates SQL strings and parameterized
-> queries (`ParameterizedQuery`), but does not execute queries, manage database
-> connections, or perform automatic transaction rollback; execution and error
-> handling are the caller's responsibility. ABI stability across releases is not
-> guaranteed, so consumers should rebuild against updated headers and libraries
-> (see the [public API inventory and compatibility notes](docs/public-contract.md)).
-> Raw SQL escape hatches (`RAW_QUERY`, 1-element `WhereFilter`/`HavingFilter`,
-> `[func]`, `[no']`/`[no`]`, and arithmetic `LIMIT` expressions) require trusted
-> input. The automated test suite verifies SQL generation and CMake package
-> consumption without running live database integration tests.
-
 <p align="center">
   <img src="https://img.shields.io/badge/C++-20-blue?logo=c%2B%2B" alt="C++20"/>
   <img src="https://img.shields.io/badge/License-MIT-green" alt="License"/>
@@ -125,6 +113,14 @@ The target supplies C++20, headers and `lazyvariant`. CMake prefers an installed
 `lazyvariant` package. In that case, make its prefix available to consumers too.
 The bundled fallback installs both packages together. See the
 [installation guide](docs/installation.md) for custom layouts and dependency selection.
+
+---
+
+## Current Scope
+
+- LazyOrm currently focuses on SQL query construction and generation.
+- Database execution and connection management are currently handled by the application.
+- Transaction classes currently generate transaction-related SQL without managing runtime transaction execution or automatic rollback.
 
 ---
 
